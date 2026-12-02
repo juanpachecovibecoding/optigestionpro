@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2, Check, Layers, Plus, Trash2 } from 'lucide-react';
+import { useIronShell } from '../../context/IronShellContext';
 import { useOptical } from '../../context/OpticalContext';
 import {
   Insurance,
@@ -48,7 +49,16 @@ export const CatalogConfigModule: React.FC = () => {
     deleteLens,
   } = useOptical();
 
+  const { setFooterActions } = useIronShell();
   const [activeTab, setActiveTab] = useState<'lenses' | 'insurances'>('lenses');
+
+  useEffect(() => {
+    setFooterActions({
+      f2Label: 'F2 - Catálogos',
+      f2Active: false,
+      statusHint: 'Configuración de Obras Sociales (IAPOS, SANCOR, UTEDYC, PAMI) y Rangos Dióptricos',
+    });
+  }, [setFooterActions]);
 
   // Formulario Nuevo Cristal
   const [lensNombre, setLensNombre] = useState('');

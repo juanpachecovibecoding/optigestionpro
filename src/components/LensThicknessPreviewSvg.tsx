@@ -164,8 +164,8 @@ export const LensThicknessPreviewSvg: React.FC<LensThicknessPreviewSvgProps> = (
         {/* Gráfico SVG comparativo */}
         <div className="lg:col-span-8 bg-slate-900 rounded-lg p-3 text-white">
           <svg
-            viewBox="0 0 540 190"
-            className="w-full h-44 select-none"
+            viewBox="0 0 560 198"
+            className="w-full h-48 select-none"
             role="img"
             aria-label="Comparativa de espesor de cristal"
           >
@@ -180,7 +180,7 @@ export const LensThicknessPreviewSvg: React.FC<LensThicknessPreviewSvgProps> = (
                 />
               </pattern>
             </defs>
-            <rect width="540" height="190" fill="url(#mmGrid)" rx="6" />
+            <rect width="560" height="198" fill="url(#mmGrid)" rx="6" />
 
             {/* PANEL 1: Silueta frontal del armazón y descentramiento pupilar */}
             <g transform="translate(16, 22)">
@@ -236,84 +236,107 @@ export const LensThicknessPreviewSvg: React.FC<LensThicknessPreviewSvgProps> = (
             </g>
 
             {/* Línea divisoria vertical */}
-            <line x1="205" y1="15" x2="205" y2="175" stroke="#334155" strokeDasharray="3,3" />
+            <line x1="205" y1="14" x2="205" y2="184" stroke="#334155" strokeDasharray="3,3" />
 
             {/* PANEL 2: Perfil Estándar CR-39 1.49 */}
             <g>
-              <text x="285" y="16" fill="#94a3b8" fontSize="10" fontWeight="600" textAnchor="middle">
+              <text x="292" y="16" fill="#94a3b8" fontSize="10" fontWeight="600" textAnchor="middle">
                 ESTÁNDAR (n=1.49)
               </text>
               {/* Bisel del marco (4mm referencia) */}
               <rect
-                x={285 - 8}
+                x={292 - 8}
                 y={topY - 4}
                 width="16"
                 height="4"
                 fill="#475569"
               />
               <rect
-                x={285 - 8}
+                x={292 - 8}
                 y={botY}
                 width="16"
                 height="4"
                 fill="#475569"
               />
               <path
-                d={buildLensPath(285, stdEdgePx, stdCenterPx)}
+                d={buildLensPath(292, stdEdgePx, stdCenterPx)}
                 fill="#64748b"
                 fillOpacity="0.45"
                 stroke="#94a3b8"
                 strokeWidth="2"
               />
               <text
-                x="285"
-                y="174"
+                x="292"
+                y="172"
                 fill="#cbd5e1"
-                fontSize="10.5"
+                fontSize="10"
                 fontFamily="monospace"
                 textAnchor="middle"
               >
-                Borde: {stdBorde}mm · Centro: {stdCentro}mm
+                Borde: {stdBorde} mm
+              </text>
+              <text
+                x="292"
+                y="186"
+                fill="#94a3b8"
+                fontSize="9.5"
+                fontFamily="monospace"
+                textAnchor="middle"
+              >
+                Centro: {stdCentro} mm
               </text>
             </g>
 
+            {/* Separador entre perfiles */}
+            <line x1="380" y1="22" x2="380" y2="184" stroke="#1e293b" strokeDasharray="2,3" />
+
             {/* PANEL 3: Perfil Índice Seleccionado */}
             <g>
-              <text x="445" y="16" fill="#2dd4bf" fontSize="10.5" fontWeight="700" textAnchor="middle">
+              <text x="468" y="16" fill="#2dd4bf" fontSize="10.5" fontWeight="700" textAnchor="middle">
                 ELEGIDO (n={selectedIndex.toFixed(2)})
               </text>
               {/* Bisel del marco */}
               <rect
-                x={445 - 8}
+                x={468 - 8}
                 y={topY - 4}
                 width="16"
                 height="4"
                 fill="#14b8a6"
               />
               <rect
-                x={445 - 8}
+                x={468 - 8}
                 y={botY}
                 width="16"
                 height="4"
                 fill="#14b8a6"
               />
               <path
-                d={buildLensPath(445, chosenEdgePx, chosenCenterPx)}
+                d={buildLensPath(468, chosenEdgePx, chosenCenterPx)}
                 fill="#14b8a6"
                 fillOpacity="0.38"
                 stroke="#2dd4bf"
                 strokeWidth="2.2"
               />
               <text
-                x="445"
-                y="174"
+                x="468"
+                y="172"
                 fill="#5eead4"
-                fontSize="10.5"
+                fontSize="10"
                 fontWeight="700"
                 fontFamily="monospace"
                 textAnchor="middle"
               >
-                Borde: {chosenBorde}mm · Centro: {chosenCentro}mm
+                Borde: {chosenBorde} mm
+              </text>
+              <text
+                x="468"
+                y="186"
+                fill="#2dd4bf"
+                fontSize="9.5"
+                fontFamily="monospace"
+                textAnchor="middle"
+              >
+                Centro: {chosenCentro} mm
               </text>
             </g>
           </svg>

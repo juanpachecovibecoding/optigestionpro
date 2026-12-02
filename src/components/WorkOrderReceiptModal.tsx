@@ -59,7 +59,7 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-4">
               <div>
                 <div className="text-base font-bold tracking-tight text-slate-900">
-                  OPTIGESTIÓN PRO — CENTRO ÓPTICO &amp; CONTACTOLOGÍA
+                  ÓPTICA SBODIO — ORDEN DE TRABAJO &amp; COMPROBANTE
                 </div>
                 <div className="text-xs text-slate-500 mt-0.5">
                   Talón para el Cliente · Presentar este comprobante al retirar su anteojo
@@ -67,6 +67,9 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
               </div>
               <div className="text-right font-mono">
                 <div className="text-sm font-bold text-slate-900">O.T. Nº {order.numeroOT}</div>
+                <div className="text-slate-600 font-semibold">
+                  Libro {order.libro || 160} · Pág. {order.pagina || '-'}
+                </div>
                 <div className="text-slate-500">
                   Fecha: {new Date(order.fechaCreacion).toLocaleDateString('es-AR')}
                 </div>

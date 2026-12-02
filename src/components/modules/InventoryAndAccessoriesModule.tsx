@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Glasses,
   Plus,
@@ -7,6 +7,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { useIronShell } from '../../context/IronShellContext';
 import { useOptical } from '../../context/OpticalContext';
 import {
   AccessoryItem,
@@ -52,7 +53,23 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
     recordAccessorySale,
   } = useOptical();
 
-  const [activeTab, setActiveTab] = useState<'frames' | 'accessories' | 'labels'>('frames');
+  const { inventoryInitialTab, setFooterActions } = useIronShell();
+  const [activeTab, setActiveTab] = useState<'frames' | 'accessories' | 'labels'>(
+    inventoryInitialTab || 'frames'
+  );
+
+  useEffect(() => {
+    setActiveTab(inventoryInitialTab);
+  }, [inventoryInitialTab]);
+
+  useEffect(() => {
+    setFooterActions({
+      f2Label: activeTab === 'accessories' ? 'F2 - Venta Ráp.' : 'F2 - Armazones',
+      f2Active: true,
+      statusHint: 'Rubros 001 (Armazones), 007 (Sol), 008 (Líquidos) y Etiquetas SVG',
+      onImprimir: () => window.print(),
+    });
+  }, [setFooterActions, activeTab]);
 
   // Formulario Nuevo Armazón
   const [marca, setMarca] = useState('');

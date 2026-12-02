@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   INITIAL_ACCESSORIES,
   INITIAL_ACCESSORY_SALES,
@@ -19,6 +19,18 @@ import {
   seedInitialCatalogToFirestore,
   upsertDocumentInFirestore,
 } from '../services/firebaseService';
+import {
+  createWorkOrderInSqlite,
+  deleteFromSqlite,
+  fetchSqliteBootstrap,
+  fetchSqliteStatus,
+  recordAccessorySaleInSqlite,
+  resetDemoDataInSqlite,
+  restoreJsonBackupInSqlite,
+  SqliteServerStatus,
+  subscribeToSqliteEvents,
+  upsertInSqlite,
+} from '../services/sqliteApiService';
 import {
   AccessoryItem,
   AccessorySale,
@@ -51,7 +63,7 @@ function saveToLocal<T>(key: string, data: T[]): void {
   try {
     localStorage.setItem(LS_PREFIX + key, JSON.stringify(data));
   } catch (e) {
-    console.warn('No se pudo guardar en localStorage:', e);
+    console.warn('No se pudo guardar espejo en localStorage:', e);
   }
 }
 
@@ -65,18 +77,24 @@ interface OpticalContextValue {
   contactologyRecords: ContactologyRecord[];
   accessories: AccessoryItem[];
   accessorySales: AccessorySale[];
+  isSqliteConnected: boolean;
+  sqliteStatus: SqliteServerStatus | null;
   isFirebaseConnected: boolean;
   firebaseConfig: FirebaseConfigInput | null;
   firebaseStatusMessage: string;
   isSyncing: boolean;
   nextOTNumber: number;
+  nextLibroNumber: number;
+  nextPaginaNumber: number;
   nextFrameBarcode: () => string;
   nextAccessoryBarcode: () => string;
   // Actions
+  refreshSqliteData: () => Promise<void>;
+  restoreJsonBackup: (file: File) => Promise<{ ok: boolean; message: string }>;
   connectFirebase: (config: FirebaseConfigInput | null) => Promise<{ ok: boolean; message: string }>;
   seedFirestoreCatalog: () => Promise<{ ok: boolean; message: string }>;
   refreshFromFirestore: () => Promise<void>;
-  resetLocalDemoData: () => void;
+  resetLocalDemoData: () => Promise<void>;
   addOrUpdateClient: (client: Client) => Promise<void>;
   addOrUpdateFrame: (frame: Frame) => Promise<void>;
   deleteFrame: (id: string) => Promise<void>;
@@ -120,16 +138,20 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     loadFromLocal('accessory_sales', INITIAL_ACCESSORY_SALES)
   );
 
+  const [isSqliteConnected, setIsSqliteConnected] = useState<boolean>(false);
+  const [sqliteStatus, setSqliteStatus] = useState<SqliteServerStatus | null>(null);
+  const isSqliteRef = useRef<boolean>(false);
+
   const [firebaseConfig, setFirebaseConfig] = useState<FirebaseConfigInput | null>(() =>
     getSavedFirebaseConfig()
   );
   const [isFirebaseConnected, setIsFirebaseConnected] = useState<boolean>(false);
   const [firebaseStatusMessage, setFirebaseStatusMessage] = useState<string>(
-    'Modo Local Activo (Persistencia en Navegador)'
+    'Verificando base de datos SQLite local...'
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
-  // Persist local mirrors automatically
+  // Espejo secundario en navegador para caso sin servidor
   useEffect(() => saveToLocal('clients', clients), [clients]);
   useEffect(() => saveToLocal('frames', frames), [frames]);
   useEffect(() => saveToLocal('lens_catalog', lenses), [lenses]);
@@ -139,6 +161,46 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => saveToLocal('contactology_records', contactologyRecords), [contactologyRecords]);
   useEffect(() => saveToLocal('accessories', accessories), [accessories]);
   useEffect(() => saveToLocal('accessory_sales', accessorySales), [accessorySales]);
+
+  const refreshSqliteData = useCallback(async () => {
+    const [status, bootstrap] = await Promise.all([
+      fetchSqliteStatus(),
+      fetchSqliteBootstrap(),
+    ]);
+
+    if (status && bootstrap) {
+      isSqliteRef.current = true;
+      setIsSqliteConnected(true);
+      setSqliteStatus(status);
+      setClients(bootstrap.clients);
+      setFrames(bootstrap.frames);
+      setLenses(bootstrap.lens_catalog);
+      setInsurances(bootstrap.insurances);
+      setWorkOrders(
+        bootstrap.work_orders.sort((a, b) => (b.numeroOT || 0) - (a.numeroOT || 0))
+      );
+      setRepairs(bootstrap.repairs);
+      setContactologyRecords(bootstrap.contactology_records);
+      setAccessories(bootstrap.accessories);
+      setAccessorySales(bootstrap.accessory_sales);
+
+      const savedFb = getSavedFirebaseConfig();
+      if (savedFb?.projectId) {
+        setFirebaseStatusMessage(
+          `SQLite en Disco (${status.fileSizeKb} KB) + Respaldo Firestore (${savedFb.projectId})`
+        );
+      } else {
+        setFirebaseStatusMessage(
+          `SQLite en Disco Activo · Red Local Wi-Fi Lista (${status.totalRecords} reg.)`
+        );
+      }
+    } else {
+      isSqliteRef.current = false;
+      setIsSqliteConnected(false);
+      setSqliteStatus(null);
+      setFirebaseStatusMessage('Modo Navegador Local (Servidor SQLite no detectado)');
+    }
+  }, []);
 
   const refreshFromFirestore = async () => {
     setIsSyncing(true);
@@ -165,17 +227,19 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         fetchCollectionFromFirestore<AccessorySale>('accessory_sales'),
       ]);
 
-      if (fsClients.length > 0) setClients(fsClients);
-      if (fsFrames.length > 0) setFrames(fsFrames);
-      if (fsLenses.length > 0) setLenses(fsLenses);
-      if (fsInsurances.length > 0) setInsurances(fsInsurances);
-      if (fsOrders.length > 0) {
-        setWorkOrders(fsOrders.sort((a, b) => b.numeroOT - a.numeroOT));
+      if (!isSqliteRef.current) {
+        if (fsClients.length > 0) setClients(fsClients);
+        if (fsFrames.length > 0) setFrames(fsFrames);
+        if (fsLenses.length > 0) setLenses(fsLenses);
+        if (fsInsurances.length > 0) setInsurances(fsInsurances);
+        if (fsOrders.length > 0) {
+          setWorkOrders(fsOrders.sort((a, b) => b.numeroOT - a.numeroOT));
+        }
+        if (fsRepairs.length > 0) setRepairs(fsRepairs);
+        if (fsContact.length > 0) setContactologyRecords(fsContact);
+        if (fsAccessories.length > 0) setAccessories(fsAccessories);
+        if (fsAccSales.length > 0) setAccessorySales(fsAccSales);
       }
-      if (fsRepairs.length > 0) setRepairs(fsRepairs);
-      if (fsContact.length > 0) setContactologyRecords(fsContact);
-      if (fsAccessories.length > 0) setAccessories(fsAccessories);
-      if (fsAccSales.length > 0) setAccessorySales(fsAccSales);
     } catch (err) {
       console.warn('Aviso al sincronizar colecciones desde Firestore:', err);
     } finally {
@@ -184,16 +248,80 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   useEffect(() => {
-    const saved = getSavedFirebaseConfig();
-    if (saved) {
-      const res = initDynamicFirebase(saved);
-      if (res.connected) {
-        setIsFirebaseConnected(true);
-        setFirebaseStatusMessage(`Conectado a Firestore (${saved.projectId})`);
-        refreshFromFirestore();
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeSse = () => {};
+
+    const init = async () => {
+      await refreshSqliteData();
+      if (isSqliteRef.current) {
+        unsubscribeSse = subscribeToSqliteEvents(() => {
+          if (debounceTimer) clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            refreshSqliteData();
+          }, 180);
+        });
       }
+
+      const saved = getSavedFirebaseConfig();
+      if (saved) {
+        const res = initDynamicFirebase(saved);
+        if (res.connected) {
+          setIsFirebaseConnected(true);
+          if (!isSqliteRef.current) {
+            setFirebaseStatusMessage(`Conectado a Firestore (${saved.projectId})`);
+            await refreshFromFirestore();
+          }
+        }
+      }
+    };
+
+    init();
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribeSse();
+    };
+  }, [refreshSqliteData]);
+
+  const restoreJsonBackup = async (file: File): Promise<{ ok: boolean; message: string }> => {
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw);
+      if (isSqliteRef.current) {
+        const res = await restoreJsonBackupInSqlite(parsed);
+        if (!res.ok) {
+          return { ok: false, message: res.error || 'No se pudo restaurar el respaldo en SQLite.' };
+        }
+        await refreshSqliteData();
+        return {
+          ok: true,
+          message: `Respaldo restaurado en SQLite correctamente (${res.restoredCount || 0} registros).`,
+        };
+      }
+
+      const cols = parsed?.collections;
+      if (!cols) {
+        return { ok: false, message: 'El archivo JSON no tiene el formato de respaldo esperado.' };
+      }
+      if (Array.isArray(cols.clients)) setClients(cols.clients);
+      if (Array.isArray(cols.frames)) setFrames(cols.frames);
+      if (Array.isArray(cols.lens_catalog)) setLenses(cols.lens_catalog);
+      if (Array.isArray(cols.insurances)) setInsurances(cols.insurances);
+      if (Array.isArray(cols.work_orders)) setWorkOrders(cols.work_orders);
+      if (Array.isArray(cols.repairs)) setRepairs(cols.repairs);
+      if (Array.isArray(cols.contactology_records)) {
+        setContactologyRecords(cols.contactology_records);
+      }
+      if (Array.isArray(cols.accessories)) setAccessories(cols.accessories);
+      if (Array.isArray(cols.accessory_sales)) setAccessorySales(cols.accessory_sales);
+      return { ok: true, message: 'Respaldo restaurado en almacenamiento local.' };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Archivo JSON inválido.',
+      };
     }
-  }, []);
+  };
 
   const connectFirebase = async (
     config: FirebaseConfigInput | null
@@ -202,8 +330,13 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       saveFirebaseConfigToStorage(null);
       setFirebaseConfig(null);
       setIsFirebaseConnected(false);
-      setFirebaseStatusMessage('Modo Local Activo (Persistencia en Navegador)');
-      return { ok: true, message: 'Desconectado de Firebase. Usando almacenamiento local.' };
+      await refreshSqliteData();
+      return {
+        ok: true,
+        message: isSqliteRef.current
+          ? 'Respaldo en nube desvinculado. Trabajando 100% sobre SQLite en disco.'
+          : 'Desconectado de Firebase. Usando almacenamiento local.',
+      };
     }
 
     const res = initDynamicFirebase(config);
@@ -215,11 +348,15 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveFirebaseConfigToStorage(config);
     setFirebaseConfig(config);
     setIsFirebaseConnected(true);
-    setFirebaseStatusMessage(`Conectado a Firestore (${config.projectId})`);
-    await refreshFromFirestore();
+    if (isSqliteRef.current) {
+      await refreshSqliteData();
+    } else {
+      setFirebaseStatusMessage(`Conectado a Firestore (${config.projectId})`);
+      await refreshFromFirestore();
+    }
     return {
       ok: true,
-      message: `Conectado exitosamente al proyecto "${config.projectId}" en Cloud Firestore.`,
+      message: `Respaldo secundario conectado a "${config.projectId}" en Cloud Firestore.`,
     };
   };
 
@@ -230,7 +367,7 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await refreshFromFirestore();
       return {
         ok: true,
-        message: `Catálogo inicial cargado en Firestore con éxito (${totalWritten} documentos escritos en lote writeBatch).`,
+        message: `Catálogo sincronizado en Firestore con éxito (${totalWritten} documentos).`,
       };
     } catch (err: unknown) {
       return {
@@ -242,7 +379,12 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const resetLocalDemoData = () => {
+  const resetLocalDemoData = async () => {
+    if (isSqliteRef.current) {
+      await resetDemoDataInSqlite();
+      await refreshSqliteData();
+      return;
+    }
     setClients(INITIAL_CLIENTS);
     setFrames(INITIAL_FRAMES);
     setLenses(INITIAL_LENS_CATALOG);
@@ -255,7 +397,18 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const nextOTNumber =
-    workOrders.reduce((max, o) => (o.numeroOT > max ? o.numeroOT : max), 1000) + 1;
+    workOrders.reduce((max, o) => (o.numeroOT > max ? o.numeroOT : max), 134500) + 1;
+
+  const nextLibroNumber = workOrders.reduce(
+    (max, o) => ((o.libro || 160) > max ? o.libro || 160 : max),
+    160
+  );
+
+  const nextPaginaNumber =
+    workOrders.reduce(
+      (max, o) => ((o.pagina || 140) > max ? o.pagina || 140 : max),
+      144
+    ) + 1;
 
   const nextFrameBarcode = (): string => {
     const maxNum = frames.reduce((max, f) => {
@@ -285,6 +438,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [client, ...prev];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('clients', client).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('clients', client).catch(console.warn);
     }
@@ -300,6 +456,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [frame, ...prev];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('frames', frame).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('frames', frame).catch(console.warn);
     }
@@ -307,6 +466,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteFrame = async (id: string) => {
     setFrames((prev) => prev.filter((f) => f.id !== id));
+    if (isSqliteRef.current) {
+      await deleteFromSqlite('frames', id).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await deleteDocumentFromFirestore('frames', id).catch(console.warn);
     }
@@ -322,6 +484,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [...prev, lens];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('lens_catalog', lens).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('lens_catalog', lens).catch(console.warn);
     }
@@ -329,6 +494,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteLens = async (id: string) => {
     setLenses((prev) => prev.filter((l) => l.id !== id));
+    if (isSqliteRef.current) {
+      await deleteFromSqlite('lens_catalog', id).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await deleteDocumentFromFirestore('lens_catalog', id).catch(console.warn);
     }
@@ -344,6 +512,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [...prev, ins];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('insurances', ins).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('insurances', ins).catch(console.warn);
     }
@@ -351,15 +522,26 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const deleteInsurance = async (id: string) => {
     setInsurances((prev) => prev.filter((i) => i.id !== id));
+    if (isSqliteRef.current) {
+      await deleteFromSqlite('insurances', id).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await deleteDocumentFromFirestore('insurances', id).catch(console.warn);
     }
   };
 
   const createWorkOrder = async (order: WorkOrder, clientToSave: Client) => {
-    await addOrUpdateClient(clientToSave);
+    if (isSqliteRef.current) {
+      await createWorkOrderInSqlite(order, clientToSave);
+      await refreshSqliteData();
+      if (isFirebaseConnected) {
+        await upsertDocumentInFirestore('clients', clientToSave).catch(console.warn);
+        await upsertDocumentInFirestore('work_orders', order).catch(console.warn);
+      }
+      return;
+    }
 
-    // Descontar 1 unidad de stock del armazón si corresponde a inventario
+    await addOrUpdateClient(clientToSave);
     if (order.armazon.frameId) {
       const foundFrame = frames.find((f) => f.id === order.armazon.frameId);
       if (foundFrame && foundFrame.stock > 0) {
@@ -385,6 +567,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return o;
       })
     );
+    if (targetOrder && isSqliteRef.current) {
+      await upsertInSqlite('work_orders', targetOrder).catch(console.warn);
+    }
     if (targetOrder && isFirebaseConnected) {
       await upsertDocumentInFirestore('work_orders', targetOrder).catch(console.warn);
     }
@@ -416,6 +601,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return o;
       })
     );
+    if (targetOrder && isSqliteRef.current) {
+      await upsertInSqlite('work_orders', targetOrder).catch(console.warn);
+    }
     if (targetOrder && isFirebaseConnected) {
       await upsertDocumentInFirestore('work_orders', targetOrder).catch(console.warn);
     }
@@ -431,6 +619,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [repair, ...prev];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('repairs', repair).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('repairs', repair).catch(console.warn);
     }
@@ -446,6 +637,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [record, ...prev];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('contactology_records', record).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('contactology_records', record).catch(console.warn);
     }
@@ -461,13 +655,24 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       return [acc, ...prev];
     });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('accessories', acc).catch(console.warn);
+    }
     if (isFirebaseConnected) {
       await upsertDocumentInFirestore('accessories', acc).catch(console.warn);
     }
   };
 
   const recordAccessorySale = async (sale: AccessorySale) => {
-    // Descontar stock
+    if (isSqliteRef.current) {
+      await recordAccessorySaleInSqlite(sale);
+      await refreshSqliteData();
+      if (isFirebaseConnected) {
+        await upsertDocumentInFirestore('accessory_sales', sale).catch(console.warn);
+      }
+      return;
+    }
+
     const target = accessories.find((a) => a.id === sale.accessoryId);
     if (target) {
       const updatedAcc = {
@@ -494,13 +699,19 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         contactologyRecords,
         accessories,
         accessorySales,
+        isSqliteConnected,
+        sqliteStatus,
         isFirebaseConnected,
         firebaseConfig,
         firebaseStatusMessage,
         isSyncing,
         nextOTNumber,
+        nextLibroNumber,
+        nextPaginaNumber,
         nextFrameBarcode,
         nextAccessoryBarcode,
+        refreshSqliteData,
+        restoreJsonBackup,
         connectFirebase,
         seedFirestoreCatalog,
         refreshFromFirestore,

@@ -1,13 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import {
-  BookOpen,
-  CheckCircle,
-  DollarSign,
-  Download,
-  FileText,
-  Printer,
-  Search,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle, DollarSign, Eye, Search } from 'lucide-react';
+import { useIronShell } from '../../context/IronShellContext';
 import { useOptical } from '../../context/OpticalContext';
 import { PaymentMethod, WorkOrder, WorkOrderStatus } from '../../types/optical';
 import { formatCurrency, formatDiopter } from '../../utils/optics';
@@ -21,6 +14,7 @@ const WORK_ORDER_STATUSES: WorkOrderStatus[] = [
 ];
 
 const PAYMENT_METHODS: PaymentMethod[] = [
+  'Contado',
   'Efectivo',
   'Transferencia',
   'Tarjeta Débito',
@@ -35,13 +29,29 @@ export const BooksAndOrdersModule: React.FC = () => {
     registerWorkOrderBalancePayment,
   } = useOptical();
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'book'>('orders');
+  const { booksInitialFilter, setActiveModule, setFooterActions } = useIronShell();
+
+  const [activeTab, setActiveTab] = useState<'orders' | 'book'>(
+    booksInitialFilter.tab || 'orders'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const [onlyPendingBalance, setOnlyPendingBalance] = useState<boolean>(false);
+  const [onlyPendingBalance, setOnlyPendingBalance] = useState<boolean>(
+    Boolean(booksInitialFilter.onlyPending)
+  );
+  const [selectedOrderId, setSelectedOrderId] = useState<string>(workOrders[0]?.id || '');
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (booksInitialFilter.tab) setActiveTab(booksInitialFilter.tab);
+    setOnlyPendingBalance(Boolean(booksInitialFilter.onlyPending));
+  }, [booksInitialFilter]);
 
   // Modal para ver comprobante completo de la O.T.
-  const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<WorkOrder | null>(null);
+  const [selectedOrderForReceipt, setSelectedOrderForReceipt] = useState<WorkOrder | null>(
+    null
+  );
 
   // Modal para cobrar saldo pendiente al retirar
   const [paymentModalOrder, setPaymentModalOrder] = useState<WorkOrder | null>(null);
@@ -56,84 +66,62 @@ export const BooksAndOrdersModule: React.FC = () => {
       if (!q) return true;
       return (
         String(o.numeroOT).includes(q) ||
+        String(o.libro || 160).includes(q) ||
+        String(o.pagina || '').includes(q) ||
         o.cliente.nombre.toLowerCase().includes(q) ||
         o.cliente.dni.toLowerCase().includes(q) ||
+        o.obraSocial.nombreOS.toLowerCase().includes(q) ||
         o.armazon.codigoBarras.toLowerCase().includes(q)
       );
     });
   }, [workOrders, searchQuery, statusFilter, onlyPendingBalance]);
 
-  // Orden cronológico foliado para el Libro Recetario Oficial
-  const chronologicalOrders = useMemo(() => {
-    return [...filteredOrders].sort((a, b) => a.numeroOT - b.numeroOT);
-  }, [filteredOrders]);
+  const activeSelectedOrder = useMemo(
+    () =>
+      filteredOrders.find((o) => o.id === selectedOrderId) || filteredOrders[0] || null,
+    [filteredOrders, selectedOrderId]
+  );
 
-  const handleOpenPayModal = (order: WorkOrder) => {
-    setPaymentModalOrder(order);
-    setPayAmount(order.facturacion.saldoPendiente);
-    setPayMethod(order.facturacion.formaPago);
-  };
-
-  const handleConfirmPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!paymentModalOrder || payAmount <= 0) return;
-    await registerWorkOrderBalancePayment(paymentModalOrder.id, payAmount, payMethod);
-    // Si salda el total, ofrecer o marcar como Entregado si estaba Listo
-    if (
-      payAmount >= paymentModalOrder.facturacion.saldoPendiente &&
-      paymentModalOrder.entrega.estado === 'Listo para Retirar'
-    ) {
-      await updateWorkOrderStatus(paymentModalOrder.id, 'Entregado');
-    }
-    setPaymentModalOrder(null);
-  };
-
-  const handleExportBookCsv = () => {
+  const handleExportBookCsv = useCallback(() => {
     const headers = [
-      'Folio_OT',
+      'Razon_Social',
+      'Nro_Doc',
       'Fecha',
-      'Paciente',
-      'DNI',
+      'Libro',
+      'Pagina',
+      'Observacion_OS',
       'OD_Esf',
       'OD_Cil',
       'OD_Eje',
-      'OD_Add',
       'OI_Esf',
       'OI_Cil',
       'OI_Eje',
-      'OI_Add',
-      'DI_mm',
-      'AP_mm',
+      'DI_AP',
       'Cristal',
-      'Indice',
-      'Tratamientos',
       'Armazon',
-      'Obra_Social',
       'Total',
       'Saldo_Pendiente',
+      'ID_OT',
     ];
-    const rows = chronologicalOrders.map((o) => [
-      o.numeroOT,
-      new Date(o.fechaCreacion).toLocaleDateString('es-AR'),
+    const rows = filteredOrders.map((o) => [
       `"${o.cliente.nombre}"`,
       o.cliente.dni,
+      new Date(o.fechaCreacion).toLocaleDateString('es-AR'),
+      o.libro || 160,
+      o.pagina || '-',
+      `"${o.obraSocial.nombreOS}"`,
       formatDiopter(o.graduacion.od.esferico),
       formatDiopter(o.graduacion.od.cilindrico),
       o.graduacion.od.eje,
-      o.graduacion.od.adicion || 0,
       formatDiopter(o.graduacion.oi.esferico),
       formatDiopter(o.graduacion.oi.cilindrico),
       o.graduacion.oi.eje,
-      o.graduacion.oi.adicion || 0,
-      o.graduacion.di,
-      o.graduacion.ap,
+      `"${o.graduacion.di}/${o.graduacion.ap}"`,
       `"${o.productoCristal.nombre}"`,
-      o.productoCristal.indice,
-      `"${o.productoCristal.tratamientosSeleccionados.join(' + ')}"`,
       `"${o.armazon.marca} (${o.armazon.codigoBarras})"`,
-      `"${o.obraSocial.nombreOS}"`,
       o.facturacion.total,
       o.facturacion.saldoPendiente,
+      o.numeroOT,
     ]);
 
     const csvContent =
@@ -144,11 +132,50 @@ export const BooksAndOrdersModule: React.FC = () => {
     link.setAttribute('href', encodedUri);
     link.setAttribute(
       'download',
-      `Libro_Recetario_Optica_${new Date().toISOString().slice(0, 10)}.csv`
+      `Clientes_Movimientos_Libro_${new Date().toISOString().slice(0, 10)}.csv`
     );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  }, [filteredOrders]);
+
+  const handleOpenPayModal = useCallback((order: WorkOrder) => {
+    setPaymentModalOrder(order);
+    setPayAmount(order.facturacion.saldoPendiente);
+    setPayMethod(order.facturacion.formaPago);
+  }, []);
+
+  useEffect(() => {
+    setFooterActions({
+      f1Label: 'F1 - Buscar',
+      f2Label: 'F2 - Nueva O.T.',
+      f2Active: false,
+      vistaPreviaLabel: 'Abrir O.T.',
+      statusHint:
+        'Doble clic o F3 sobre una fila para abrir toda la O.T. · Botón Excel exporta planilla',
+      onF1Buscar: () => searchInputRef.current?.focus(),
+      onF2Nuevo: () => setActiveModule('work-order'),
+      onF3Modificar: () => {
+        if (activeSelectedOrder) setSelectedOrderForReceipt(activeSelectedOrder);
+      },
+      onVistaPrevia: () => {
+        if (activeSelectedOrder) setSelectedOrderForReceipt(activeSelectedOrder);
+      },
+      onExcel: handleExportBookCsv,
+    });
+  }, [setFooterActions, setActiveModule, activeSelectedOrder, handleExportBookCsv]);
+
+  const handleConfirmPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalOrder || payAmount <= 0) return;
+    await registerWorkOrderBalancePayment(paymentModalOrder.id, payAmount, payMethod);
+    if (
+      payAmount >= paymentModalOrder.facturacion.saldoPendiente &&
+      paymentModalOrder.entrega.estado === 'Listo para Retirar'
+    ) {
+      await updateWorkOrderStatus(paymentModalOrder.id, 'Entregado');
+    }
+    setPaymentModalOrder(null);
   };
 
   const totalPendingBalance = useMemo(
@@ -157,170 +184,161 @@ export const BooksAndOrdersModule: React.FC = () => {
   );
 
   return (
-    <div className="space-y-5">
-      {/* Encabezado y Selector de Pestaña */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900">
-            Consulta de Órdenes de Trabajo y Libro Recetario Foliado
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Seguimiento de taller, cobro de saldos al retirar y registro oficial cronológico de recetas ópticas
-          </p>
+    <div className="h-full flex flex-col gap-1.5 min-h-0">
+      {/* Barra superior estilo Captura 4 ("Cantidad de Registros: ...") + Filtros */}
+      <div className="iron-groupbox px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-extrabold text-[13px] text-[#002b7f]">
+            Cantidad de Registros: {filteredOrders.length}
+          </span>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('orders')}
+              className={`px-3 py-1 rounded-xs border font-bold ${
+                activeTab === 'orders'
+                  ? 'bg-[#003366] text-white border-[#002244]'
+                  : 'iron-btn-classic'
+              }`}
+            >
+              Clientes Movimientos (Vista IRON)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('book')}
+              className={`px-3 py-1 rounded-xs border font-bold ${
+                activeTab === 'book'
+                  ? 'bg-[#003366] text-white border-[#002244]'
+                  : 'iron-btn-classic'
+              }`}
+            >
+              Libro Recetario Detallado (OD / OI)
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-          <button
-            type="button"
-            onClick={() => setActiveTab('orders')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'orders'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Todas las O.T. ({workOrders.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('book')}
-            className={`flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'book'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            Ver Libros (Libro Recetario Oficial)
-          </button>
-        </div>
-      </div>
+        <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+          <div className="relative min-w-[230px] max-w-sm flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="F1 Buscar Apellido, DNI, Libro, Página u Obra Social..."
+              className="w-full iron-input pl-8"
+            />
+          </div>
 
-      {/* Barra de Filtros y Búsqueda */}
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar por Cliente, DNI, Nº Folio O.T. o Código de Armazón..."
-            className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:border-teal-600"
-          />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="border border-slate-300 rounded-md px-3 py-2 bg-white"
+            className="iron-input font-semibold"
           >
-            <option value="ALL">Todos los estados de taller</option>
+            <option value="ALL">Todos los estados</option>
             {WORK_ORDER_STATUSES.map((st) => (
               <option key={st} value={st}>
-                Estado: {st}
+                {st}
               </option>
             ))}
           </select>
 
-          <label className="flex items-center gap-2 px-3 py-2 border border-slate-300 rounded-md cursor-pointer hover:bg-slate-50 select-none">
+          <label className="flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-400 rounded-xs cursor-pointer font-semibold">
             <input
               type="checkbox"
               checked={onlyPendingBalance}
               onChange={(e) => setOnlyPendingBalance(e.target.checked)}
-              className="rounded border-slate-300 text-teal-700"
             />
-            <span className="font-medium text-slate-700">
-              Con saldo pendiente ({formatCurrency(totalPendingBalance)})
-            </span>
+            <span>Con Saldo ({formatCurrency(totalPendingBalance)})</span>
           </label>
-
-          {activeTab === 'book' && (
-            <>
-              <button
-                type="button"
-                onClick={handleExportBookCsv}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-md transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Exportar Libro CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-md transition-colors whitespace-nowrap shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Imprimir Libro
-              </button>
-            </>
-          )}
         </div>
       </div>
 
-      {/* PESTAÑA 1: TODAS LAS O.T. */}
-      {activeTab === 'orders' ? (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                  <th className="py-3 px-4">Nº O.T.</th>
-                  <th className="py-3 px-4">Paciente &amp; DNI</th>
-                  <th className="py-3 px-4">Cristal / Armazón</th>
-                  <th className="py-3 px-4">Retiro Comprometido</th>
-                  <th className="py-3 px-4">Estado Taller</th>
-                  <th className="py-3 px-4 text-right">Total / Seña</th>
-                  <th className="py-3 px-4 text-right">Saldo Pendiente</th>
-                  <th className="py-3 px-4 text-right">Acciones</th>
+      {/* Grilla Verde Pantalla Completa idéntica a Captura 4 */}
+      <div className="flex-1 iron-grid-surface overflow-auto min-h-0">
+        {activeTab === 'orders' ? (
+          <table className="w-full border-collapse text-[13px]">
+            <thead className="sticky top-0 z-10 bg-[#cfd5de] text-slate-900 border-b border-slate-500 text-xs font-bold">
+              <tr>
+                <th className="py-1.5 px-3 text-left border-r border-slate-400">
+                  Razón Social
+                </th>
+                <th className="py-1.5 px-2.5 text-left w-28 border-r border-slate-400">
+                  Nro.Doc.
+                </th>
+                <th className="py-1.5 px-2.5 text-center w-28 border-r border-slate-400">
+                  Fecha
+                </th>
+                <th className="py-1.5 px-2 text-center w-16 border-r border-slate-400">Libro</th>
+                <th className="py-1.5 px-2 text-center w-16 border-r border-slate-400">
+                  Página
+                </th>
+                <th className="py-1.5 px-3 text-left border-r border-slate-400">
+                  Observación (O. Social / Cristal)
+                </th>
+                <th className="py-1.5 px-2.5 text-left w-40 border-r border-slate-400">
+                  Estado Taller
+                </th>
+                <th className="py-1.5 px-2.5 text-right w-32 border-r border-slate-400">
+                  Saldo
+                </th>
+                <th className="py-1.5 px-2.5 text-right w-24 border-r border-slate-400">ID O.T.</th>
+                <th className="py-1.5 px-2.5 text-center w-36">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="py-8 text-center text-slate-600">
+                    No se encontraron movimientos para el filtro ingresado.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filteredOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-500">
-                      No se encontraron Órdenes de Trabajo con los filtros actuales.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredOrders.map((order) => (
-                    <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-slate-900">
-                        #{order.numeroOT}
-                        <span className="block text-[11px] font-normal text-slate-500">
-                          {new Date(order.fechaCreacion).toLocaleDateString('es-AR')}
+              ) : (
+                filteredOrders.map((order) => {
+                  const isSel = activeSelectedOrder?.id === order.id;
+                  return (
+                    <tr
+                      key={order.id}
+                      onClick={() => setSelectedOrderId(order.id)}
+                      onDoubleClick={() => setSelectedOrderForReceipt(order)}
+                      className={`border-b border-[#c3dac3] cursor-pointer ${
+                        isSel
+                          ? 'bg-[#5a6069] text-white font-bold'
+                          : 'hover:bg-[#dcf2dc] text-slate-900'
+                      }`}
+                    >
+                      <td className="py-1.5 px-3 uppercase border-r border-[#c3dac3]">
+                        {order.cliente.nombre}
+                      </td>
+                      <td className="py-1.5 px-2.5 font-mono border-r border-[#c3dac3]">
+                        {order.cliente.dni}
+                      </td>
+                      <td className="py-1.5 px-2.5 text-center font-mono border-r border-[#c3dac3]">
+                        {new Date(order.fechaCreacion).toLocaleDateString('es-AR')}
+                      </td>
+                      <td className="py-1.5 px-2 text-center font-mono border-r border-[#c3dac3]">
+                        {order.libro || 160}
+                      </td>
+                      <td className="py-1.5 px-2 text-center font-mono border-r border-[#c3dac3]">
+                        {order.pagina || '-'}
+                      </td>
+                      <td className="py-1.5 px-3 border-r border-[#c3dac3]">
+                        <span className="font-bold">{order.obraSocial.nombreOS}</span>
+                        <span className={`ml-2 text-xs ${isSel ? 'text-slate-200' : 'text-slate-600'}`}>
+                          · {order.productoCristal.nombre}
                         </span>
                       </td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{order.cliente.nombre}</div>
-                        <div className="text-slate-500 font-mono text-[11px]">
-                          DNI {order.cliente.dni} · {order.obraSocial.nombreOS}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-slate-800">
-                          {order.productoCristal.nombre} (n={order.productoCristal.indice})
-                        </div>
-                        <div className="text-slate-500 text-[11px]">
-                          Armazón: {order.armazon.marca} ({order.armazon.codigoBarras})
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 font-mono">
-                        <div className="font-semibold text-slate-800">
-                          {order.entrega.fechaRetiro}
-                        </div>
-                        <div className="text-slate-500 text-[11px]">
-                          {order.entrega.horaRetiro} hs
-                        </div>
-                      </td>
-                      <td className="py-3 px-4">
+                      <td
+                        className="py-1 px-2 border-r border-[#c3dac3]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <select
                           value={order.entrega.estado}
                           onChange={(e) =>
                             updateWorkOrderStatus(order.id, e.target.value as WorkOrderStatus)
                           }
-                          className="border border-slate-300 rounded px-2 py-1 text-xs font-medium bg-white focus:outline-none focus:border-teal-600"
+                          className="w-full bg-white text-slate-900 border border-slate-400 rounded-xs px-1.5 py-0.5 text-xs font-semibold"
                         >
                           {WORK_ORDER_STATUSES.map((st) => (
                             <option key={st} value={st}>
@@ -329,215 +347,203 @@ export const BooksAndOrdersModule: React.FC = () => {
                           ))}
                         </select>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums">
-                        <div className="font-semibold text-slate-900">
-                          {formatCurrency(order.facturacion.total)}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          Seña: {formatCurrency(order.facturacion.montoSena)}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums">
+                      <td className="py-1.5 px-2.5 text-right font-mono border-r border-[#c3dac3]">
                         {order.facturacion.saldoPendiente > 0 ? (
-                          <span className="font-bold text-amber-700">
+                          <span className={isSel ? 'text-amber-300' : 'text-amber-800 font-bold'}>
                             {formatCurrency(order.facturacion.saldoPendiente)}
                           </span>
                         ) : (
-                          <span className="font-semibold text-emerald-700 flex items-center justify-end gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1 ${
+                              isSel ? 'text-lime-300' : 'text-emerald-800 font-semibold'
+                            }`}
+                          >
                             <CheckCircle className="w-3.5 h-3.5" />
                             Pagado
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="py-1.5 px-2.5 text-right font-mono border-r border-[#c3dac3]">
+                        {order.numeroOT}
+                      </td>
+                      <td
+                        className="py-1 px-2 text-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-center gap-1">
                           {order.facturacion.saldoPendiente > 0 && (
                             <button
                               type="button"
                               onClick={() => handleOpenPayModal(order)}
-                              className="px-2.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1"
+                              className="px-2 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xs text-[11px] font-bold inline-flex items-center gap-0.5"
                             >
-                              <DollarSign className="w-3.5 h-3.5" />
-                              Cobrar Saldo
+                              <DollarSign className="w-3 h-3" />
+                              Cobrar
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => setSelectedOrderForReceipt(order)}
-                            className="px-2.5 py-1.5 border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium rounded transition-colors whitespace-nowrap shrink-0"
+                            className="px-2 py-0.5 iron-btn-classic text-[11px] inline-flex items-center gap-1 text-slate-900"
                           >
-                            Ver Toda la O.T.
+                            <Eye className="w-3 h-3" />
+                            O.T.
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        /* PESTAÑA 2: VER LIBROS (LIBRO RECETARIO OFICIAL FOLIADO) */
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="font-semibold">
-              LIBRO RECETARIO OFICIAL DE ÓPTICA — ASIENTO FOLIADO Y CRONOLÓGICO
-            </div>
-            <div className="font-mono text-slate-300">
-              Total de Recetas Asentadas: {chronologicalOrders.length}
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 font-semibold">
-                  <th className="py-2.5 px-3">Folio / O.T.</th>
-                  <th className="py-2.5 px-3">Fecha</th>
-                  <th className="py-2.5 px-3">Paciente &amp; DNI</th>
-                  <th className="py-2.5 px-3">OD (Esf / Cil / Eje / Add)</th>
-                  <th className="py-2.5 px-3">OI (Esf / Cil / Eje / Add)</th>
-                  <th className="py-2.5 px-3">DI / AP</th>
-                  <th className="py-2.5 px-3">Tipo de Cristal &amp; Tratamientos</th>
-                  <th className="py-2.5 px-3">Obra Social</th>
-                  <th className="py-2.5 px-3 text-right no-print">Ficha</th>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        ) : (
+          /* Vista Libro Recetario Oficial con detalle completo de Dioptrías */
+          <table className="w-full border-collapse text-[13px]">
+            <thead className="sticky top-0 z-10 bg-[#cfd5de] text-slate-900 border-b border-slate-500 text-xs font-bold">
+              <tr>
+                <th className="py-1.5 px-2.5 text-center border-r border-slate-400">
+                  Libro / Pág.
+                </th>
+                <th className="py-1.5 px-2.5 text-center border-r border-slate-400">Fecha</th>
+                <th className="py-1.5 px-3 text-left border-r border-slate-400">
+                  Paciente &amp; DNI
+                </th>
+                <th className="py-1.5 px-2.5 text-left border-r border-slate-400">
+                  OD (Esf / Cil / Eje / Add)
+                </th>
+                <th className="py-1.5 px-2.5 text-left border-r border-slate-400">
+                  OI (Esf / Cil / Eje / Add)
+                </th>
+                <th className="py-1.5 px-2 text-center border-r border-slate-400">DI / AP</th>
+                <th className="py-1.5 px-3 text-left border-r border-slate-400">
+                  Cristal / Armazón
+                </th>
+                <th className="py-1.5 px-2.5 text-left border-r border-slate-400">Obra Social</th>
+                <th className="py-1.5 px-2 text-center no-print">Ficha</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredOrders.map((o) => (
+                <tr
+                  key={o.id}
+                  onDoubleClick={() => setSelectedOrderForReceipt(o)}
+                  className="border-b border-[#c3dac3] hover:bg-[#dcf2dc] text-slate-900 cursor-pointer"
+                >
+                  <td className="py-1.5 px-2.5 text-center font-mono font-bold border-r border-[#c3dac3]">
+                    L.{o.libro || 160} · P.{o.pagina || '-'}
+                  </td>
+                  <td className="py-1.5 px-2.5 text-center font-mono border-r border-[#c3dac3]">
+                    {new Date(o.fechaCreacion).toLocaleDateString('es-AR')}
+                  </td>
+                  <td className="py-1.5 px-3 border-r border-[#c3dac3]">
+                    <div className="font-bold uppercase">{o.cliente.nombre}</div>
+                    <div className="text-xs font-mono text-slate-600">DNI {o.cliente.dni}</div>
+                  </td>
+                  <td className="py-1.5 px-2.5 font-mono text-xs border-r border-[#c3dac3]">
+                    {formatDiopter(o.graduacion.od.esferico)} /{' '}
+                    {formatDiopter(o.graduacion.od.cilindrico)} × {o.graduacion.od.eje}°
+                    {o.graduacion.od.adicion ? ` Add +${o.graduacion.od.adicion}` : ''}
+                  </td>
+                  <td className="py-1.5 px-2.5 font-mono text-xs border-r border-[#c3dac3]">
+                    {formatDiopter(o.graduacion.oi.esferico)} /{' '}
+                    {formatDiopter(o.graduacion.oi.cilindrico)} × {o.graduacion.oi.eje}°
+                    {o.graduacion.oi.adicion ? ` Add +${o.graduacion.oi.adicion}` : ''}
+                  </td>
+                  <td className="py-1.5 px-2 text-center font-mono text-xs border-r border-[#c3dac3]">
+                    {o.graduacion.di}/{o.graduacion.ap}
+                  </td>
+                  <td className="py-1.5 px-3 text-xs border-r border-[#c3dac3]">
+                    <div className="font-semibold">{o.productoCristal.nombre}</div>
+                    <div className="text-slate-600">{o.armazon.marca}</div>
+                  </td>
+                  <td className="py-1.5 px-2.5 text-xs font-bold border-r border-[#c3dac3]">
+                    {o.obraSocial.nombreOS}
+                  </td>
+                  <td className="py-1.5 px-2 text-center no-print">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrderForReceipt(o)}
+                      className="px-2.5 py-0.5 iron-btn-classic text-xs"
+                    >
+                      Ver
+                    </button>
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 font-mono">
-                {chronologicalOrders.map((o) => (
-                  <tr key={o.id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 font-bold text-slate-900">
-                      Folio #{o.numeroOT}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600">
-                      {new Date(o.fechaCreacion).toLocaleDateString('es-AR')}
-                    </td>
-                    <td className="py-2.5 px-3 font-sans">
-                      <div className="font-semibold text-slate-900">{o.cliente.nombre}</div>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        DNI {o.cliente.dni} ({o.cliente.edad}a · {o.cliente.sexo})
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 tabular-nums">
-                      Esf {formatDiopter(o.graduacion.od.esferico)} · Cil{' '}
-                      {formatDiopter(o.graduacion.od.cilindrico)} × {o.graduacion.od.eje}°
-                      {o.graduacion.od.adicion ? ` · Add +${o.graduacion.od.adicion}` : ''}
-                    </td>
-                    <td className="py-2.5 px-3 tabular-nums">
-                      Esf {formatDiopter(o.graduacion.oi.esferico)} · Cil{' '}
-                      {formatDiopter(o.graduacion.oi.cilindrico)} × {o.graduacion.oi.eje}°
-                      {o.graduacion.oi.adicion ? ` · Add +${o.graduacion.oi.adicion}` : ''}
-                    </td>
-                    <td className="py-2.5 px-3 tabular-nums">
-                      {o.graduacion.di} / {o.graduacion.ap} mm
-                    </td>
-                    <td className="py-2.5 px-3 font-sans">
-                      <div className="font-medium text-slate-900">
-                        {o.productoCristal.nombre} (n={o.productoCristal.indice})
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        {o.productoCristal.tratamientosSeleccionados.join(' · ') || 'Estándar'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 font-sans">
-                      <div className="font-medium text-slate-800">{o.obraSocial.nombreOS}</div>
-                      {o.obraSocial.numeroAfiliado && (
-                        <div className="text-[11px] font-mono text-slate-500">
-                          #{o.obraSocial.numeroAfiliado}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-sans no-print">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrderForReceipt(o)}
-                        className="px-2.5 py-1 border border-slate-300 rounded hover:bg-slate-100 text-slate-700"
-                      >
-                        Abrir
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
 
-      {/* Modal para registrar pago de saldo pendiente */}
+      {/* Modal Cobro de Saldo al Retirar */}
       {paymentModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 shadow-xl space-y-4 text-xs">
-            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-200 pb-2.5">
-              Registrar Cobro de Saldo — O.T. #{paymentModalOrder.numeroOT}
-            </h3>
-            <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-1 font-mono">
-              <div className="flex justify-between">
-                <span>Paciente:</span>
-                <strong>{paymentModalOrder.cliente.nombre}</strong>
-              </div>
-              <div className="flex justify-between">
-                <span>Total O.T.:</span>
-                <span>{formatCurrency(paymentModalOrder.facturacion.total)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Seña abonada:</span>
-                <span>{formatCurrency(paymentModalOrder.facturacion.montoSena)}</span>
-              </div>
-              <div className="flex justify-between text-sm font-bold text-teal-800 pt-1 border-t border-slate-200">
-                <span>Saldo actual:</span>
-                <span>{formatCurrency(paymentModalOrder.facturacion.saldoPendiente)}</span>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="bg-[#e3e7ed] border-2 border-slate-600 rounded-xs max-w-md w-full shadow-2xl overflow-hidden text-xs">
+            <div className="iron-banner px-4 py-2 font-bold">
+              COBRAR SALDO PENDIENTE — O.T. #{paymentModalOrder.numeroOT}
             </div>
-
-            <form onSubmit={handleConfirmPayment} className="space-y-3">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Monto que abona ahora ($)
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  max={paymentModalOrder.facturacion.saldoPendiente}
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(Number(e.target.value))}
-                  className="w-full font-mono font-bold border border-slate-300 rounded px-3 py-2"
-                />
+            <div className="p-4 space-y-3">
+              <div className="iron-sunken-box p-3 space-y-1 font-mono">
+                <div className="flex justify-between">
+                  <span>Cliente:</span>
+                  <strong>{paymentModalOrder.cliente.nombre}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span>Total Neto:</span>
+                  <span>{formatCurrency(paymentModalOrder.facturacion.total)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Seña previa:</span>
+                  <span>{formatCurrency(paymentModalOrder.facturacion.montoSena)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold text-[#003366] pt-1 border-t border-slate-300">
+                  <span>Saldo a cobrar:</span>
+                  <span>{formatCurrency(paymentModalOrder.facturacion.saldoPendiente)}</span>
+                </div>
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Medio de Pago</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                  className="w-full border border-slate-300 rounded px-3 py-2 bg-white"
-                >
-                  {PAYMENT_METHODS.map((pm) => (
-                    <option key={pm} value={pm}>
-                      {pm}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setPaymentModalOrder(null)}
-                  className="px-4 py-2 border border-slate-300 rounded-md text-slate-700"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-teal-700 text-white font-semibold rounded-md"
-                >
-                  Confirmar Cobro
-                </button>
-              </div>
-            </form>
+              <form onSubmit={handleConfirmPayment} className="space-y-3">
+                <div>
+                  <label className="block font-bold mb-1">Importe que abona ahora ($)</label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    max={paymentModalOrder.facturacion.saldoPendiente}
+                    value={payAmount}
+                    onChange={(e) => setPayAmount(Number(e.target.value))}
+                    className="w-full iron-input font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold mb-1">Forma de Pago</label>
+                  <select
+                    value={payMethod}
+                    onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+                    className="w-full iron-input"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => setPaymentModalOrder(null)}
+                    className="px-4 py-1.5 iron-btn-classic"
+                  >
+                    Cancelar
+                  </button>
+                  <button type="submit" className="px-4 py-1.5 iron-btn-primary">
+                    Registrar Cobro
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       )}

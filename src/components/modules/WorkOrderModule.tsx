@@ -1,25 +1,23 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Barcode,
-  Calendar,
   Check,
-  Clock,
   Eye,
-  Lock,
   Plus,
   Search,
-  ShieldCheck,
-  Upload,
-  UserCheck,
+  Trash2,
+  X,
 } from 'lucide-react';
+import { useIronShell } from '../../context/IronShellContext';
 import { useOptical } from '../../context/OpticalContext';
+import { SBODIO_EMISOR } from '../../data/seedData';
 import {
   Client,
   EyePrescription,
   Frame,
-  FrameMaterial,
   FrameMeasurements,
+  IronInvoiceLine,
+  LensCatalogItem,
   LensTreatment,
   PaymentMethod,
   RefractiveIndex,
@@ -28,39 +26,24 @@ import {
 } from '../../types/optical';
 import {
   calculateEstimatedThickness,
-  compressImageToBase64,
-  createFrameSvgDataUri,
   evaluateLensCompatibility,
   formatCurrency,
   formatDiopter,
 } from '../../utils/optics';
-import { BarcodeSvg } from '../BarcodeSvg';
+import {
+  ProductSelectorModalF1,
+  SelectorInitialCategory,
+} from '../iron/ProductSelectorModalF1';
 import { LensThicknessPreviewSvg } from '../LensThicknessPreviewSvg';
 import { WorkOrderReceiptModal } from '../WorkOrderReceiptModal';
 
-const ALL_TREATMENTS: LensTreatment[] = [
-  'Antirreflex',
-  'Filtro Azul (Blue Cut)',
-  'Fotocromático',
-  'Hidrofóbico',
-  'Polarizado',
-];
-
 const PAYMENT_METHODS: PaymentMethod[] = [
+  'Contado',
   'Efectivo',
   'Transferencia',
   'Tarjeta Débito',
   'Tarjeta Crédito',
   'QR / MercadoPago',
-];
-
-const FRAME_MATERIALS: FrameMaterial[] = [
-  'Acetato',
-  'Metal',
-  'Titanio',
-  'TR90',
-  'Inyectado',
-  'Madera',
 ];
 
 export const WorkOrderModule: React.FC = () => {
@@ -69,22 +52,41 @@ export const WorkOrderModule: React.FC = () => {
     frames,
     lenses,
     insurances,
+    accessories,
     nextOTNumber,
+    nextLibroNumber,
+    nextPaginaNumber,
     nextFrameBarcode,
     addOrUpdateFrame,
     createWorkOrder,
   } = useOptical();
 
-  // 1. Datos Personales
-  const [clientSearch, setClientSearch] = useState('');
+  const { setFooterActions } = useIronShell();
+
+  // 1. Cabecera Cliente + Obra Social + Libro/Página
   const [selectedClientId, setSelectedClientId] = useState<string>('');
-  const [nombre, setNombre] = useState('');
-  const [dni, setDni] = useState('');
-  const [telefono, setTelefono] = useState('');
-  const [edad, setEdad] = useState<number>(35);
+  const [nombre, setNombre] = useState<string>('');
+  const [dni, setDni] = useState<string>('');
+  const [telefono, setTelefono] = useState<string>('');
+  const [direccion, setDireccion] = useState<string>('');
+  const [edad, setEdad] = useState<number>(52);
   const [sexo, setSexo] = useState<Sexo>('F');
 
-  // 2. Graduación y Medidas Pupila
+  const [obraSocialId, setObraSocialId] = useState<string>('os-iapos');
+  const [planId, setPlanId] = useState<string>('plan-iapos-titular');
+  const [numeroAfiliado, setNumeroAfiliado] = useState<string>('');
+  const [libro, setLibro] = useState<number>(nextLibroNumber);
+  const [pagina, setPagina] = useState<number>(nextPaginaNumber);
+  const [puntoVenta, setPuntoVenta] = useState<string>(SBODIO_EMISOR.puntoVenta);
+  const [obsGeneral, setObsGeneral] = useState<string>('');
+
+  // Sincronizar próximo libro/página cuando avanza una orden
+  useEffect(() => {
+    setLibro(nextLibroNumber);
+    setPagina(nextPaginaNumber);
+  }, [nextLibroNumber, nextPaginaNumber]);
+
+  // 2. Receta Óptica Compacta (OD / OI + DI / AP + Medidas Marco + Retiro)
   const [od, setOd] = useState<EyePrescription>({
     esferico: -2.25,
     cilindrico: -0.75,
@@ -100,47 +102,26 @@ export const WorkOrderModule: React.FC = () => {
   const [di, setDi] = useState<number>(62);
   const [ap, setAp] = useState<number>(21);
 
-  // 3. Armazón y Medidas Box
-  const [frameQuery, setFrameQuery] = useState('');
   const [selectedFrameId, setSelectedFrameId] = useState<string>(frames[0]?.id || '');
+  const [includeFrame, setIncludeFrame] = useState<boolean>(true);
   const [medidas, setMedidas] = useState<FrameMeasurements>(
     frames[0]?.medidas || { calibreA: 51, puenteDBL: 21, alturaB: 39, diagonalED: 54 }
   );
 
-  // Modal rápido "+ Nuevo Armazón"
-  const [showNewFrameModal, setShowNewFrameModal] = useState(false);
-  const [newFrameMarca, setNewFrameMarca] = useState('');
-  const [newFrameModelo, setNewFrameModelo] = useState('');
-  const [newFrameMaterial, setNewFrameMaterial] = useState<FrameMaterial>('Acetato');
-  const [newFramePrecio, setNewFramePrecio] = useState<number>(115000);
-  const [newFrameStock, setNewFrameStock] = useState<number>(5);
-  const [newFrameMedidas, setNewFrameMedidas] = useState<FrameMeasurements>({
-    calibreA: 52,
-    puenteDBL: 18,
-    alturaB: 40,
-    diagonalED: 55,
-  });
-  const [newFramePhotoBase64, setNewFramePhotoBase64] = useState<string>('');
-  const [newFramePhotoSizeKb, setNewFramePhotoSizeKb] = useState<number>(0);
-
-  // 4. Producto (Cristales / Lentes de Contacto) y Tratamientos
+  // 3. Cristal, Tratamientos y Líneas Extra en la Grilla Verde
   const [onlyContactLenses, setOnlyContactLenses] = useState<boolean>(false);
   const [selectedTreatments, setSelectedTreatments] = useState<LensTreatment[]>([
     'Antirreflex',
     'Filtro Azul (Blue Cut)',
   ]);
   const [selectedLensId, setSelectedLensId] = useState<string>('lens-mid-156-blue');
-  const [showBlockedLenses, setShowBlockedLenses] = useState<boolean>(true);
+  const [extraLines, setExtraLines] = useState<IronInvoiceLine[]>([]);
+  const [selectedRowKey, setSelectedRowKey] = useState<string>('row-cristal');
 
-  // 6. Obra Social
-  const [obraSocialId, setObraSocialId] = useState<string>('os-osde');
-  const [planId, setPlanId] = useState<string>('plan-osde-310');
-  const [numeroAfiliado, setNumeroAfiliado] = useState<string>('');
-
-  // 7. Facturación y Entrega
+  // 4. Facturación, Seña y Cuándo Retira
   const [dejaSena, setDejaSena] = useState<boolean>(true);
-  const [montoSena, setMontoSena] = useState<number>(80000);
-  const [formaPago, setFormaPago] = useState<PaymentMethod>('Transferencia');
+  const [montoSena, setMontoSena] = useState<number>(35000);
+  const [formaPago, setFormaPago] = useState<PaymentMethod>('Contado');
   const [fechaRetiro, setFechaRetiro] = useState<string>(() => {
     const d = new Date();
     d.setDate(d.getDate() + 4);
@@ -148,103 +129,50 @@ export const WorkOrderModule: React.FC = () => {
   });
   const [horaRetiro, setHoraRetiro] = useState<string>('17:30');
 
-  // Comprobante generado y avisos
+  // Modales auxiliares estilo IRON
+  const [selectorOpen, setSelectorOpen] = useState<boolean>(false);
+  const [selectorCategory, setSelectorCategory] =
+    useState<SelectorInitialCategory>('rubros');
+  const [clientModalOpen, setClientModalOpen] = useState<boolean>(false);
+  const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
+  const [thicknessModalOpen, setThicknessModalOpen] = useState<boolean>(false);
   const [createdOrderForPrint, setCreatedOrderForPrint] = useState<WorkOrder | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formFeedback, setFormFeedback] = useState<{ type: 'error' | 'ok'; text: string } | null>(
+    null
+  );
 
-  // Autocompletado de clientes existentes
-  const matchingClients = useMemo(() => {
-    const q = clientSearch.trim().toLowerCase();
-    if (!q) return [];
-    return clients.filter(
-      (c) => c.nombre.toLowerCase().includes(q) || c.dni.toLowerCase().includes(q)
-    );
-  }, [clients, clientSearch]);
-
-  const handleSelectExistingClient = (client: Client) => {
-    setSelectedClientId(client.id);
-    setNombre(client.nombre);
-    setDni(client.dni);
-    setTelefono(client.telefono);
-    setEdad(client.edad);
-    setSexo(client.sexo);
-    if (client.obraSocialId) {
-      setObraSocialId(client.obraSocialId);
-      setPlanId(client.planId || '');
-      setNumeroAfiliado(client.numeroAfiliado || '');
-    }
-    setClientSearch('');
-  };
-
-  // Armazón seleccionado
   const selectedFrame = useMemo(
     () => frames.find((f) => f.id === selectedFrameId) || null,
     [frames, selectedFrameId]
   );
 
-  const filteredFrames = useMemo(() => {
-    const q = frameQuery.trim().toLowerCase();
-    if (!q) return frames;
-    return frames.filter(
-      (f) =>
-        f.codigoBarras.toLowerCase().includes(q) ||
-        f.marca.toLowerCase().includes(q) ||
-        f.modelo.toLowerCase().includes(q) ||
-        f.material.toLowerCase().includes(q)
+  // Validación óptica en vivo del catálogo de cristales
+  const compatibleLenses = useMemo(() => {
+    return lenses.filter(
+      (lens) =>
+        evaluateLensCompatibility(lens, od, oi, selectedTreatments, onlyContactLenses)
+          .compatible
     );
-  }, [frames, frameQuery]);
-
-  const handleSelectFrame = (frame: Frame) => {
-    setSelectedFrameId(frame.id);
-    setMedidas({ ...frame.medidas });
-  };
-
-  // Evaluación estricta de compatibilidad de cada cristal del catálogo
-  const evaluatedLenses = useMemo(() => {
-    return lenses.map((lens) => ({
-      lens,
-      evaluation: evaluateLensCompatibility(
-        lens,
-        od,
-        oi,
-        selectedTreatments,
-        onlyContactLenses
-      ),
-    }));
   }, [lenses, od, oi, selectedTreatments, onlyContactLenses]);
 
-  const compatibleLenses = useMemo(
-    () => evaluatedLenses.filter((item) => item.evaluation.compatible).map((item) => item.lens),
-    [evaluatedLenses]
-  );
-
-  const incompatibleLenses = useMemo(
-    () => evaluatedLenses.filter((item) => !item.evaluation.compatible),
-    [evaluatedLenses]
-  );
-
-  // Si el cristal seleccionado queda fuera de rango al cambiar la graduación, auto-seleccionar el primero compatible
-  const activeLens = useMemo(() => {
+  const activeLens: LensCatalogItem | null = useMemo(() => {
     const current = compatibleLenses.find((l) => l.id === selectedLensId);
     if (current) return current;
     return compatibleLenses[0] || null;
   }, [compatibleLenses, selectedLensId]);
 
-  const toggleTreatment = (t: LensTreatment) => {
-    setSelectedTreatments((prev) =>
-      prev.includes(t) ? prev.filter((item) => item !== t) : [...prev, t]
-    );
-  };
+  const thickness = useMemo(
+    () =>
+      calculateEstimatedThickness(
+        od,
+        oi,
+        medidas,
+        di,
+        activeLens?.indice || 1.56
+      ),
+    [od, oi, medidas, di, activeLens]
+  );
 
-  // Cuando el usuario hace clic en un botón de índice en el simulador SVG, buscar un cristal compatible de ese índice
-  const handleSelectIndexFromSimulator = (targetIndex: RefractiveIndex) => {
-    const match = compatibleLenses.find((l) => l.indice === targetIndex);
-    if (match) {
-      setSelectedLensId(match.id);
-    }
-  };
-
-  // Cálculo de Obra Social y Facturación en vivo
   const selectedInsurance = useMemo(
     () => insurances.find((i) => i.id === obraSocialId) || null,
     [insurances, obraSocialId]
@@ -255,10 +183,78 @@ export const WorkOrderModule: React.FC = () => {
     [selectedInsurance, planId]
   );
 
-  const framePrice = onlyContactLenses ? 0 : selectedFrame?.precio || 0;
+  // Construcción automática de los renglones de la grilla verde estilo IRON
+  const gridLines: IronInvoiceLine[] = useMemo(() => {
+    const rows: IronInvoiceLine[] = [];
+
+    if (includeFrame && !onlyContactLenses && selectedFrame) {
+      rows.push({
+        id: 'row-armazon',
+        codigo: '001',
+        detalle: `ARMAZON ${selectedFrame.marca} ${selectedFrame.modelo} (${selectedFrame.material} · ${selectedFrame.codigoBarras})`,
+        cantidad: 1,
+        unitario: selectedFrame.precio,
+        subtotal: selectedFrame.precio,
+        ivaPorcentaje: 21,
+        importeFinal: selectedFrame.precio,
+        kind: 'armazon',
+        refId: selectedFrame.id,
+      });
+    }
+
+    if (activeLens) {
+      rows.push({
+        id: 'row-cristal',
+        codigo: activeLens.codigoRubro || (onlyContactLenses ? '003' : '002'),
+        detalle: `${activeLens.nombre} [n=${activeLens.indice.toFixed(2)} · OD ${formatDiopter(
+          od.esferico
+        )}/${formatDiopter(od.cilindrico)} · OI ${formatDiopter(oi.esferico)}/${formatDiopter(
+          oi.cilindrico
+        )}]`,
+        cantidad: 1,
+        unitario: activeLens.precioBase,
+        subtotal: activeLens.precioBase,
+        ivaPorcentaje: 21,
+        importeFinal: activeLens.precioBase,
+        kind: 'cristal',
+        refId: activeLens.id,
+      });
+    }
+
+    selectedTreatments.forEach((tr) => {
+      rows.push({
+        id: `row-trat-${tr}`,
+        codigo: '006',
+        detalle: `TRATAMIENTO CRISTAL: ${tr.toUpperCase()}`,
+        cantidad: 1,
+        unitario: 8500,
+        subtotal: 8500,
+        ivaPorcentaje: 21,
+        importeFinal: 8500,
+        kind: 'tratamiento',
+        refId: tr,
+      });
+    });
+
+    extraLines.forEach((line) => rows.push(line));
+    return rows;
+  }, [
+    includeFrame,
+    onlyContactLenses,
+    selectedFrame,
+    activeLens,
+    od,
+    oi,
+    selectedTreatments,
+    extraLines,
+  ]);
+
+  const framePrice =
+    includeFrame && !onlyContactLenses && selectedFrame ? selectedFrame.precio : 0;
   const treatmentExtra = selectedTreatments.length * 8500;
   const lensPrice = activeLens ? activeLens.precioBase + treatmentExtra : 0;
-  const subtotal = framePrice + lensPrice;
+  const extrasTotal = extraLines.reduce((acc, l) => acc + l.importeFinal, 0);
+  const subtotal = framePrice + lensPrice + extrasTotal;
 
   const descuentoOS = useMemo(() => {
     if (!selectedPlan) return 0;
@@ -272,99 +268,93 @@ export const WorkOrderModule: React.FC = () => {
   }, [selectedPlan, lensPrice, framePrice, subtotal]);
 
   const totalNeto = Math.max(0, subtotal - descuentoOS);
-  const effectiveSena = dejaSena ? Math.min(totalNeto, Math.max(0, Number(montoSena) || 0)) : 0;
+  const effectiveSena = dejaSena
+    ? Math.min(totalNeto, Math.max(0, Number(montoSena) || 0))
+    : 0;
   const saldoPendiente = Math.max(0, totalNeto - effectiveSena);
 
-  // Compresión de foto para "+ Nuevo Armazón"
-  const handleNewFrameImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const { base64, sizeKb } = await compressImageToBase64(file);
-      setNewFramePhotoBase64(base64);
-      setNewFramePhotoSizeKb(sizeKb);
-    } catch (err) {
-      console.warn('Error al comprimir imagen:', err);
-    }
-  };
+  const openSelector = useCallback((cat: SelectorInitialCategory) => {
+    setSelectorCategory(cat);
+    setSelectorOpen(true);
+  }, []);
 
-  const handleSaveNewFrame = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newFrameMarca.trim()) return;
-    const generatedCode = nextFrameBarcode();
-    const newFrame: Frame = {
-      id: `frm-${Date.now()}`,
-      codigoBarras: generatedCode,
-      marca: newFrameMarca.trim(),
-      modelo: newFrameModelo.trim() || 'Colección Óptica',
-      material: newFrameMaterial,
-      fotoBase64:
-        newFramePhotoBase64 ||
-        createFrameSvgDataUri(newFrameMarca.trim(), newFrameMaterial, '#0f766e'),
-      medidas: { ...newFrameMedidas },
-      precio: Number(newFramePrecio) || 95000,
-      stock: Number(newFrameStock) || 1,
-    };
-    await addOrUpdateFrame(newFrame);
-    handleSelectFrame(newFrame);
-    setShowNewFrameModal(false);
-    setNewFrameMarca('');
-    setNewFrameModelo('');
-    setNewFramePhotoBase64('');
-  };
+  const handleResetForm = useCallback(() => {
+    setSelectedClientId('');
+    setNombre('');
+    setDni('');
+    setTelefono('');
+    setDireccion('');
+    setNumeroAfiliado('');
+    setObsGeneral('');
+    setExtraLines([]);
+    setIncludeFrame(true);
+    setOnlyContactLenses(false);
+    setFormFeedback(null);
+  }, []);
 
-  const handleCreateWorkOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    if (!nombre.trim() || !dni.trim()) {
-      setFormError('Por favor completa el Nombre y DNI del paciente en la sección 1.');
+  const handleDeleteSelectedLine = useCallback(() => {
+    if (selectedRowKey === 'row-armazon') {
+      setIncludeFrame(false);
       return;
     }
-    if (!activeLens) {
-      setFormError(
-        'No hay un cristal compatible seleccionado. Ajusta los tratamientos o verifica el rango óptico.'
-      );
+    if (selectedRowKey.startsWith('row-trat-')) {
+      const trName = selectedRowKey.replace('row-trat-', '') as LensTreatment;
+      setSelectedTreatments((prev) => prev.filter((t) => t !== trName));
       return;
     }
-    if (!fechaRetiro || !horaRetiro) {
-      setFormError('Por favor indica el Día y Hora de retiro en la sección 7.');
+    if (selectedRowKey.startsWith('line-')) {
+      setExtraLines((prev) => prev.filter((l) => l.id !== selectedRowKey));
+    }
+  }, [selectedRowKey]);
+
+  const handleSaveOrder = useCallback(async () => {
+    setFormFeedback(null);
+    const finalName = nombre.trim() || '0 CONSUMIDOR FINAL';
+    const finalDni = dni.trim() || '0';
+
+    if (!activeLens && extraLines.length === 0) {
+      setFormFeedback({
+        type: 'error',
+        text: 'No hay productos válidos en la grilla. Revisa el rango de graduación o pulsa + F1.',
+      });
       return;
     }
 
     const clientId = selectedClientId || `cli-${Date.now()}`;
-    const clientRecord: Client = {
+    const clientObj: Client = {
       id: clientId,
-      nombre: nombre.trim(),
-      dni: dni.trim(),
-      telefono: telefono.trim() || 'Sin teléfono',
-      edad: Number(edad) || 35,
+      nombre: finalName.toUpperCase(),
+      dni: finalDni,
+      telefono: telefono.trim() || '-',
+      direccion: direccion.trim(),
+      edad: Number(edad) || 40,
       sexo,
-      obraSocialId: obraSocialId || '',
-      planId: planId || '',
+      obraSocialId,
+      planId,
       numeroAfiliado: numeroAfiliado.trim(),
       createdAt: new Date().toISOString(),
     };
 
-    const grosorEstimado = calculateEstimatedThickness(
-      od,
-      oi,
-      medidas,
-      di,
-      activeLens.indice
-    );
+    const fallbackLens: LensCatalogItem = activeLens || lenses[0];
 
     const newOrder: WorkOrder = {
-      id: `ot-${nextOTNumber}`,
+      id: `ot-${Date.now()}`,
       numeroOT: nextOTNumber,
+      libro: Number(libro) || 160,
+      pagina: Number(pagina) || nextPaginaNumber,
+      puntoVenta,
+      tipoComprobante: 'Orden de Trabajo / Factura B',
+      obsGeneral: obsGeneral.trim(),
+      renglones: gridLines,
       fechaCreacion: new Date().toISOString(),
       cliente: {
-        clienteId: clientRecord.id,
-        nombre: clientRecord.nombre,
-        dni: clientRecord.dni,
-        telefono: clientRecord.telefono,
-        edad: clientRecord.edad,
-        sexo: clientRecord.sexo,
+        clienteId: clientId,
+        nombre: finalName.toUpperCase(),
+        dni: finalDni,
+        telefono: telefono.trim() || '-',
+        direccion: direccion.trim(),
+        edad: Number(edad) || 40,
+        sexo,
       },
       graduacion: {
         od: { ...od },
@@ -373,39 +363,41 @@ export const WorkOrderModule: React.FC = () => {
         ap: Number(ap) || 21,
       },
       armazon:
-        onlyContactLenses || !selectedFrame
+        includeFrame && !onlyContactLenses && selectedFrame
           ? {
-              frameId: '',
-              marca: onlyContactLenses ? 'No Aplica (Lentes de Contacto)' : 'Armazón Propio Paciente',
-              material: 'Acetato',
-              codigoBarras: 'ARM-PROPIO',
-              medidas: { ...medidas },
-              precio: 0,
-            }
-          : {
               frameId: selectedFrame.id,
-              marca: `${selectedFrame.marca} ${selectedFrame.modelo}`,
+              marca: selectedFrame.marca,
+              modelo: selectedFrame.modelo,
               material: selectedFrame.material,
               codigoBarras: selectedFrame.codigoBarras,
               medidas: { ...medidas },
               precio: selectedFrame.precio,
+            }
+          : {
+              frameId: '',
+              marca: onlyContactLenses ? 'Lente de Contacto' : 'Armazón Propio Cliente',
+              modelo: '',
+              material: 'Acetato',
+              codigoBarras: 'SIN-CARGO',
+              medidas: { ...medidas },
+              precio: 0,
             },
       productoCristal: {
-        lensId: activeLens.id,
-        nombre: activeLens.nombre,
-        tipo: activeLens.tipo,
-        material: activeLens.material,
-        indice: activeLens.indice,
+        lensId: fallbackLens.id,
+        nombre: fallbackLens.nombre,
+        tipo: fallbackLens.tipo,
+        material: fallbackLens.material,
+        indice: fallbackLens.indice,
         tratamientosSeleccionados: [...selectedTreatments],
-        esLenteContacto: activeLens.tipo === 'Lente de Contacto',
+        esLenteContacto: onlyContactLenses,
         precio: lensPrice,
       },
-      grosorEstimado,
+      grosorEstimado: thickness,
       obraSocial: {
-        obraSocialId: selectedInsurance?.id || '',
-        nombreOS: selectedInsurance?.nombre || 'Particular (Sin Obra Social)',
-        planId: selectedPlan?.id || '',
-        planNombre: selectedPlan?.nombrePlan || '',
+        obraSocialId,
+        nombreOS: selectedInsurance?.nombre || 'CONSUMIDOR FINAL',
+        planId,
+        planNombre: selectedPlan?.nombrePlan || 'Particular',
         numeroAfiliado: numeroAfiliado.trim(),
         descuentoAplicado: descuentoOS,
       },
@@ -425,757 +417,289 @@ export const WorkOrderModule: React.FC = () => {
       },
     };
 
-    await createWorkOrder(newOrder, clientRecord);
+    await createWorkOrder(newOrder, clientObj);
     setCreatedOrderForPrint(newOrder);
+    handleResetForm();
+    setFormFeedback({
+      type: 'ok',
+      text: `Orden de Trabajo #${newOrder.numeroOT} guardada en Libro ${newOrder.libro} / Pág. ${newOrder.pagina}.`,
+    });
+  }, [
+    nombre,
+    dni,
+    telefono,
+    direccion,
+    edad,
+    sexo,
+    obraSocialId,
+    planId,
+    numeroAfiliado,
+    libro,
+    pagina,
+    nextPaginaNumber,
+    puntoVenta,
+    obsGeneral,
+    gridLines,
+    selectedClientId,
+    activeLens,
+    extraLines,
+    lenses,
+    nextOTNumber,
+    od,
+    oi,
+    di,
+    ap,
+    includeFrame,
+    onlyContactLenses,
+    selectedFrame,
+    medidas,
+    selectedTreatments,
+    lensPrice,
+    thickness,
+    selectedInsurance,
+    selectedPlan,
+    descuentoOS,
+    subtotal,
+    totalNeto,
+    dejaSena,
+    effectiveSena,
+    formaPago,
+    saldoPendiente,
+    fechaRetiro,
+    horaRetiro,
+    createWorkOrder,
+    handleResetForm,
+  ]);
+
+  // Conectar la botonera inferior F1-F12 de IRON a esta pantalla
+  useEffect(() => {
+    setFooterActions({
+      f1Label: 'F1 - Producto',
+      f2Label: 'F2 - Nueva O.T.',
+      f2Active: true,
+      f11Label: 'F11 - Guardar',
+      vistaPreviaLabel: 'Grosor Cristal',
+      statusHint: `F1: Seleccionar Producto · F11: Guardar O.T. #${nextOTNumber}`,
+      onF1Buscar: () => openSelector('rubros'),
+      onF2Nuevo: handleResetForm,
+      onF3Modificar: () => openSelector('cristales'),
+      onF4Eliminar: handleDeleteSelectedLine,
+      onF11Guardar: handleSaveOrder,
+      onF12Cancelar: handleResetForm,
+      onVistaPrevia: () => setThicknessModalOpen(true),
+    });
+  }, [
+    setFooterActions,
+    openSelector,
+    handleResetForm,
+    handleDeleteSelectedLine,
+    handleSaveOrder,
+    nextOTNumber,
+  ]);
+
+  const handleSelectClient = (c: Client) => {
+    setSelectedClientId(c.id);
+    setNombre(c.nombre);
+    setDni(c.dni);
+    setTelefono(c.telefono);
+    setDireccion(c.direccion || '');
+    setEdad(c.edad);
+    setSexo(c.sexo);
+    if (c.obraSocialId) {
+      setObraSocialId(c.obraSocialId);
+      setPlanId(c.planId);
+      setNumeroAfiliado(c.numeroAfiliado);
+    }
+    setClientModalOpen(false);
   };
 
+  const handleSelectFrame = (frm: Frame) => {
+    setIncludeFrame(true);
+    setSelectedFrameId(frm.id);
+    setMedidas({ ...frm.medidas });
+  };
+
+  const handleSelectIndexFromSimulator = (targetIndex: RefractiveIndex) => {
+    const match = compatibleLenses.find((l) => l.indice === targetIndex);
+    if (match) {
+      setSelectedLensId(match.id);
+    }
+  };
+
+  const toggleTreatment = (t: LensTreatment) => {
+    setSelectedTreatments((prev) =>
+      prev.includes(t) ? prev.filter((item) => item !== t) : [...prev, t]
+    );
+  };
+
+  // Avanzar con tecla Enter entre inputs como en aplicaciones Windows clásicas
+  const handleEnterAdvance = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter') return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === 'BUTTON' || target.tagName === 'TEXTAREA') return;
+    e.preventDefault();
+    const form = e.currentTarget;
+    const focusables = Array.from(
+      form.querySelectorAll<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]):not([type="file"]), select:not([disabled])'
+      )
+    );
+    const idx = focusables.indexOf(target);
+    if (idx >= 0 && idx < focusables.length - 1) {
+      focusables[idx + 1].focus();
+    }
+  };
+
+  const filteredModalClients = useMemo(() => {
+    const q = clientSearchQuery.trim().toLowerCase();
+    if (!q) return clients;
+    return clients.filter(
+      (c) =>
+        c.nombre.toLowerCase().includes(q) ||
+        c.dni.toLowerCase().includes(q) ||
+        c.numeroAfiliado.toLowerCase().includes(q)
+    );
+  }, [clients, clientSearchQuery]);
+
   return (
-    <div className="space-y-6">
-      {/* Encabezado de O.T. */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200 rounded-lg p-5">
-        <div>
-          <div className="text-xs font-mono text-teal-700 font-semibold">
-            LIBRO RECETARIO · PRÓXIMO FOLIO OFICIAL #{nextOTNumber}
-          </div>
-          <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-            Carga Guiada de Orden de Trabajo (O.T.)
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Validación dióptrica en tiempo real, cálculo sagital de espesor y liquidación automática de Obra Social
-          </p>
-        </div>
-
-        {/* Buscador rápido de paciente */}
-        <div className="relative w-full sm:w-80">
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={clientSearch}
-              onChange={(e) => setClientSearch(e.target.value)}
-              placeholder="Autocompletar paciente por DNI o Nombre..."
-              className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-teal-600 bg-slate-50"
-            />
-          </div>
-          {matchingClients.length > 0 && (
-            <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-md shadow-lg max-h-52 overflow-y-auto divide-y divide-slate-100">
-              {matchingClients.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleSelectExistingClient(c)}
-                  className="w-full text-left px-3 py-2 hover:bg-teal-50 text-xs flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-slate-900">{c.nombre}</div>
-                    <div className="text-slate-500 font-mono">
-                      DNI {c.dni} · {c.edad} años
-                    </div>
-                  </div>
-                  <span className="text-teal-700 font-medium">Cargar Ficha</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {formError && (
-        <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg text-rose-900 text-xs font-medium flex items-center gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{formError}</span>
+    <div className="h-full flex flex-col gap-1.5 min-h-0">
+      {formFeedback && (
+        <div
+          className={`px-3 py-1 rounded-xs border text-xs font-semibold flex items-center justify-between shrink-0 ${
+            formFeedback.type === 'ok'
+              ? 'bg-emerald-100 border-emerald-500 text-emerald-950'
+              : 'bg-rose-100 border-rose-500 text-rose-950'
+          }`}
+        >
+          <span>{formFeedback.text}</span>
+          <button type="button" onClick={() => setFormFeedback(null)}>
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      <form onSubmit={handleCreateWorkOrder} className="space-y-6">
-        {/* SECCIÓN 1: DATOS PERSONALES */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-200">
-            <h3 className="text-sm font-bold text-slate-900">
-              01. Datos Personales del Paciente
-            </h3>
-            {selectedClientId && (
-              <span className="text-xs text-teal-700 font-medium flex items-center gap-1">
-                <UserCheck className="w-3.5 h-3.5" />
-                Paciente registrado vinculado
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 text-xs">
-            <div className="sm:col-span-2">
-              <label className="block font-semibold text-slate-700 mb-1">
-                Nombre y Apellido *
-              </label>
-              <input
-                type="text"
-                required
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
-                placeholder="Ej. Martina Gómez Alcorta"
-                className="w-full border border-slate-300 rounded-md px-3 py-2 focus:outline-none focus:border-teal-600"
-              />
+      <form
+        onKeyDown={handleEnterAdvance}
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSaveOrder();
+        }}
+        className="flex-1 flex flex-col gap-1.5 min-h-0"
+      >
+        {/* GROUPBOX 1: CLIENTE + OBRA SOCIAL + LIBRO/PÁGINA (Estilo exacto Captura 1 y 2) */}
+        <section className="iron-groupbox px-2.5 py-2 shrink-0">
+          <div className="flex flex-col lg:flex-row gap-2 items-stretch">
+            {/* Botonera izquierda [Buscar] [Nuevo] igual a IRON */}
+            <div className="flex lg:flex-col gap-1 shrink-0 lg:w-20 justify-center">
+              <button
+                type="button"
+                onClick={() => setClientModalOpen(true)}
+                className="iron-btn-primary text-xs py-1 px-2 flex items-center justify-center gap-1"
+              >
+                <Search className="w-3.5 h-3.5" />
+                Buscar
+              </button>
+              <button
+                type="button"
+                onClick={handleResetForm}
+                className="iron-btn-classic text-xs py-1 px-2 text-center"
+              >
+                Nuevo
+              </button>
             </div>
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">DNI *</label>
-              <input
-                type="text"
-                required
-                value={dni}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setDni(val);
-                  const exact = clients.find((c) => c.dni === val.trim());
-                  if (exact) handleSelectExistingClient(exact);
-                }}
-                placeholder="Ej. 36482910"
-                className="w-full font-mono border border-slate-300 rounded-md px-3 py-2 focus:outline-none focus:border-teal-600"
-              />
-            </div>
+            {/* Campos de Cliente y Obra Social */}
+            <div className="flex-1 grid grid-cols-2 sm:grid-cols-12 gap-x-2 gap-y-1.5 items-center text-xs">
+              <div className="col-span-2 sm:col-span-4 flex items-center gap-1.5">
+                <label className="font-bold text-slate-800 whitespace-nowrap w-20 text-right">
+                  Razón Soc.:
+                </label>
+                <input
+                  type="text"
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  placeholder="0 CONSUMIDOR FINAL / APELLIDO Y NOMBRE"
+                  className="flex-1 iron-input font-semibold uppercase"
+                />
+              </div>
 
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">Teléfono / WhatsApp</label>
-              <input
-                type="text"
-                value={telefono}
-                onChange={(e) => setTelefono(e.target.value)}
-                placeholder="11-5489-3210"
-                className="w-full font-mono border border-slate-300 rounded-md px-3 py-2 focus:outline-none focus:border-teal-600"
-              />
-            </div>
+              <div className="col-span-1 sm:col-span-2 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Nro.Doc:</label>
+                <input
+                  type="text"
+                  value={dni}
+                  onChange={(e) => setDni(e.target.value)}
+                  placeholder="DNI"
+                  className="w-full iron-input font-mono"
+                />
+              </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Edad</label>
+              <div className="col-span-1 sm:col-span-2 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Teléf:</label>
+                <input
+                  type="text"
+                  value={telefono}
+                  onChange={(e) => setTelefono(e.target.value)}
+                  placeholder="342-..."
+                  className="w-full iron-input font-mono"
+                />
+              </div>
+
+              <div className="col-span-1 sm:col-span-2 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Edad/Sx:</label>
                 <input
                   type="number"
                   min={1}
-                  max={115}
+                  max={110}
                   value={edad}
                   onChange={(e) => setEdad(Number(e.target.value))}
-                  className="w-full font-mono border border-slate-300 rounded-md px-2.5 py-2 focus:outline-none focus:border-teal-600"
+                  className="w-14 iron-input font-mono text-center"
                 />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Sexo</label>
                 <select
                   value={sexo}
                   onChange={(e) => setSexo(e.target.value as Sexo)}
-                  className="w-full border border-slate-300 rounded-md px-2 py-2 bg-white focus:outline-none focus:border-teal-600"
+                  className="flex-1 iron-input px-1"
                 >
                   <option value="F">F</option>
                   <option value="M">M</option>
                   <option value="X">X</option>
                 </select>
               </div>
-            </div>
-          </div>
-        </section>
 
-        {/* SECCIÓN 2: GRADUACIÓN Y MEDIDAS (DI / AP y Medidas Armazón) */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-200">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                02. Receta Óptica (Graduación OD / OI) y Centrado Pupilar (DI / AP)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Pasos calibrados de 0.25 D. Al modificar valores se recalcula el filtro de cristales y el espesor sagital.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setOd({ esferico: -2.0, cilindrico: -0.5, eje: 180, adicion: 0 });
-                  setOi({ esferico: -2.25, cilindrico: -0.75, eje: 170, adicion: 0 });
-                }}
-                className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 text-slate-600"
-              >
-                Ejemplo Miopía Leve
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOd({ esferico: -7.5, cilindrico: -2.75, eje: 175, adicion: 0 });
-                  setOi({ esferico: -8.25, cilindrico: -3.25, eje: 10, adicion: 0 });
-                }}
-                className="px-2.5 py-1 border border-slate-200 rounded hover:bg-slate-50 text-slate-600"
-              >
-                Ejemplo Miopía Alta (Filtra Alto Índice)
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Tabla OD y OI */}
-            <div className="lg:col-span-8 space-y-3">
-              {/* OJO DERECHO (OD) */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-center p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
-                <div className="col-span-2 sm:col-span-1">
-                  <span className="font-bold text-slate-900 block">Ojo Derecho (OD)</span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    {formatDiopter(od.esferico)} / {formatDiopter(od.cilindrico)} x {od.eje}°
-                  </span>
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Esférico (D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="-25"
-                    max="20"
-                    value={od.esferico}
-                    onChange={(e) => setOd({ ...od, esferico: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono font-semibold border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Cilíndrico (D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="-10"
-                    max="10"
-                    value={od.cilindrico}
-                    onChange={(e) => setOd({ ...od, cilindrico: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono font-semibold border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Eje (0° - 180°)</label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="180"
-                    value={od.eje}
-                    onChange={(e) =>
-                      setOd({
-                        ...od,
-                        eje: Math.min(180, Math.max(0, parseInt(e.target.value, 10) || 0)),
-                      })
-                    }
-                    className="w-full font-mono border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Adición (+D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="4"
-                    value={od.adicion || 0}
-                    onChange={(e) => setOd({ ...od, adicion: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-
-              {/* OJO IZQUIERDO (OI) */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 items-center p-3 bg-slate-50 border border-slate-200 rounded-md text-xs">
-                <div className="col-span-2 sm:col-span-1">
-                  <span className="font-bold text-slate-900 block">Ojo Izquierdo (OI)</span>
-                  <span className="text-[11px] text-slate-500 font-mono">
-                    {formatDiopter(oi.esferico)} / {formatDiopter(oi.cilindrico)} x {oi.eje}°
-                  </span>
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Esférico (D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="-25"
-                    max="20"
-                    value={oi.esferico}
-                    onChange={(e) => setOi({ ...oi, esferico: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono font-semibold border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Cilíndrico (D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="-10"
-                    max="10"
-                    value={oi.cilindrico}
-                    onChange={(e) => setOi({ ...oi, cilindrico: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono font-semibold border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Eje (0° - 180°)</label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    max="180"
-                    value={oi.eje}
-                    onChange={(e) =>
-                      setOi({
-                        ...oi,
-                        eje: Math.min(180, Math.max(0, parseInt(e.target.value, 10) || 0)),
-                      })
-                    }
-                    className="w-full font-mono border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">Adición (+D)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="4"
-                    value={oi.adicion || 0}
-                    onChange={(e) => setOi({ ...oi, adicion: parseFloat(e.target.value) || 0 })}
-                    className="w-full font-mono border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* DI / AP y Medidas Box del Armazón */}
-            <div className="lg:col-span-4 border border-slate-200 rounded-md p-3.5 bg-slate-50/60 flex flex-col justify-between text-xs space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">
-                    DI (Dist. Interpupilar mm)
-                  </label>
-                  <input
-                    type="number"
-                    min={45}
-                    max={80}
-                    value={di}
-                    onChange={(e) => setDi(Number(e.target.value) || 62)}
-                    className="w-full font-mono font-bold text-teal-800 border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-800 mb-1">
-                    AP (Altura Pupilar mm)
-                  </label>
-                  <input
-                    type="number"
-                    min={12}
-                    max={38}
-                    value={ap}
-                    onChange={(e) => setAp(Number(e.target.value) || 21)}
-                    className="w-full font-mono font-bold text-teal-800 border border-slate-300 bg-white rounded px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="border-t border-slate-200 pt-2.5">
-                <div className="font-semibold text-slate-700 mb-2">
-                  Medidas Geométricas del Armazón (Sistema Boxing mm)
-                </div>
-                <div className="grid grid-cols-4 gap-2">
-                  <div>
-                    <label className="block text-[11px] text-slate-500">Calibre A</label>
-                    <input
-                      type="number"
-                      value={medidas.calibreA}
-                      onChange={(e) =>
-                        setMedidas({ ...medidas, calibreA: Number(e.target.value) || 52 })
-                      }
-                      className="w-full font-mono border border-slate-300 bg-white rounded px-2 py-1"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-500">Puente DBL</label>
-                    <input
-                      type="number"
-                      value={medidas.puenteDBL}
-                      onChange={(e) =>
-                        setMedidas({ ...medidas, puenteDBL: Number(e.target.value) || 18 })
-                      }
-                      className="w-full font-mono border border-slate-300 bg-white rounded px-2 py-1"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-500">Altura B</label>
-                    <input
-                      type="number"
-                      value={medidas.alturaB}
-                      onChange={(e) =>
-                        setMedidas({ ...medidas, alturaB: Number(e.target.value) || 38 })
-                      }
-                      className="w-full font-mono border border-slate-300 bg-white rounded px-2 py-1"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-500">Diag. ED</label>
-                    <input
-                      type="number"
-                      value={medidas.diagonalED}
-                      onChange={(e) =>
-                        setMedidas({ ...medidas, diagonalED: Number(e.target.value) || 55 })
-                      }
-                      className="w-full font-mono border border-slate-300 bg-white rounded px-2 py-1"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* SECCIÓN 3: ARMAZÓN (Con lector de Código de Barras y Alta Rápida) */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                03. Selección de Armazón (Buscador por Código de Barras / Marca / Material)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Al elegir un armazón del inventario se autocompletan sus medidas (A, DBL, B, ED) y su precio.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowNewFrameModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-md transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              + Nuevo Armazón (Genera Código Automático)
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Buscador y grilla de armazones */}
-            <div className="lg:col-span-7 space-y-3">
-              <div className="relative">
-                <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="col-span-1 sm:col-span-2 flex items-center gap-1">
+                <label className="font-bold text-[#003366] whitespace-nowrap">Lib/Pág:</label>
                 <input
-                  type="text"
-                  value={frameQuery}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setFrameQuery(val);
-                    const exactBarcode = frames.find(
-                      (f) => f.codigoBarras.toLowerCase() === val.trim().toLowerCase()
-                    );
-                    if (exactBarcode) handleSelectFrame(exactBarcode);
-                  }}
-                  placeholder="Escanear Código de Barras (ej. ARM-000101) o buscar por Marca / Material..."
-                  className="w-full pl-9 pr-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:border-teal-600"
+                  type="number"
+                  value={libro}
+                  onChange={(e) => setLibro(Number(e.target.value))}
+                  title="Número de Libro Recetario"
+                  className="w-14 iron-input font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  value={pagina}
+                  onChange={(e) => setPagina(Number(e.target.value))}
+                  title="Número de Página"
+                  className="w-14 iron-input font-mono font-bold text-center"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
-                {filteredFrames.map((frm) => {
-                  const isSelected = frm.id === selectedFrameId && !onlyContactLenses;
-                  return (
-                    <button
-                      key={frm.id}
-                      type="button"
-                      onClick={() => {
-                        setOnlyContactLenses(false);
-                        handleSelectFrame(frm);
-                      }}
-                      className={`text-left p-2.5 rounded-md border transition-colors flex items-center gap-3 ${
-                        isSelected
-                          ? 'border-teal-600 bg-teal-50/50'
-                          : 'border-slate-200 hover:border-slate-300 bg-white'
-                      }`}
-                    >
-                      <img
-                        src={frm.fotoBase64}
-                        alt={`${frm.marca} ${frm.modelo}`}
-                        referrerPolicy="no-referrer"
-                        className="w-16 h-11 object-cover rounded border border-slate-200 bg-slate-50 shrink-0"
-                      />
-                      <div className="min-w-0 flex-1 text-xs">
-                        <div className="font-semibold text-slate-900 truncate">
-                          {frm.marca} · {frm.modelo}
-                        </div>
-                        <div className="text-slate-500 font-mono text-[11px]">
-                          {frm.codigoBarras} · {frm.material}
-                        </div>
-                        <div className="flex items-center justify-between mt-0.5 font-mono">
-                          <span className="font-bold text-slate-800">
-                            {formatCurrency(frm.precio)}
-                          </span>
-                          <span className="text-[11px] text-slate-500">Stock: {frm.stock}</span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Tarjeta de detalle del Armazón Seleccionado */}
-            <div className="lg:col-span-5 border border-slate-200 rounded-lg p-4 bg-slate-50">
-              {selectedFrame && !onlyContactLenses ? (
-                <div className="space-y-3">
-                  <div className="flex items-start gap-3.5">
-                    <img
-                      src={selectedFrame.fotoBase64}
-                      alt={selectedFrame.marca}
-                      referrerPolicy="no-referrer"
-                      className="w-28 h-20 object-cover rounded-md border border-slate-200 bg-white shrink-0"
-                    />
-                    <div className="text-xs space-y-1 flex-1">
-                      <div className="font-bold text-sm text-slate-900">
-                        {selectedFrame.marca} — {selectedFrame.modelo}
-                      </div>
-                      <div className="text-slate-600">
-                        Material: <strong>{selectedFrame.material}</strong> · Stock disponible:{' '}
-                        <strong className="font-mono">{selectedFrame.stock} u.</strong>
-                      </div>
-                      <div className="font-mono text-slate-500">
-                        Medidas: {selectedFrame.medidas.calibreA}□{selectedFrame.medidas.puenteDBL}{' '}
-                        · Alt B:{selectedFrame.medidas.alturaB}mm · ED:
-                        {selectedFrame.medidas.diagonalED}mm
-                      </div>
-                      <div className="text-sm font-mono font-bold text-teal-800 pt-0.5">
-                        {formatCurrency(selectedFrame.precio)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500 font-mono">
-                      Etiqueta Código de Barras SVG:
-                    </span>
-                    <BarcodeSvg code={selectedFrame.codigoBarras} height={30} />
-                  </div>
-                </div>
-              ) : (
-                <div className="text-xs text-slate-500 py-6 text-center">
-                  Modo Lentes de Contacto activo o sin armazón seleccionado.
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* SECCIÓN 4: PRODUCTO (CRISTALES) CON FILTRO INTELIGENTE ESTRICTAMENTE VALIDADO */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 mb-4 border-b border-slate-200">
-            <div>
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-teal-700" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  04. Producto (Cristales y Lentes) — Filtro Óptico Estrictamente Validado
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Regla activa: El sistema solo permite elegir productos cuyo rango esférico y cilíndrico soporte ambos ojos y admita los tratamientos seleccionados.
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setOnlyContactLenses(false)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  !onlyContactLenses
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Cristales Oftálmicos
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOnlyContactLenses(true);
-                  setSelectedTreatments(['Hidrofóbico']);
-                }}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  onlyContactLenses
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                Lentes de Contacto
-              </button>
-            </div>
-          </div>
-
-          {/* Selector de Tratamientos */}
-          <div className="mb-4">
-            <span className="block text-xs font-semibold text-slate-700 mb-2">
-              Tratamientos Requeridos por el Paciente (+$8.500 c/u):
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {ALL_TREATMENTS.map((treatment) => {
-                const active = selectedTreatments.includes(treatment);
-                return (
-                  <button
-                    key={treatment}
-                    type="button"
-                    onClick={() => toggleTreatment(treatment)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-teal-700 text-white border-teal-700'
-                        : 'bg-white text-slate-700 border-slate-300 hover:border-slate-400'
-                    }`}
-                  >
-                    {active && <Check className="w-3.5 h-3.5" />}
-                    {treatment}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Lista de Cristales HABILITADOS por la Receta */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-teal-800">
-                Productos Compatibles Habilitados ({compatibleLenses.length} de {lenses.length})
-              </span>
-              <span className="font-mono text-slate-500">
-                Receta actual: OD {formatDiopter(od.esferico)} ({formatDiopter(od.cilindrico)}) · OI{' '}
-                {formatDiopter(oi.esferico)} ({formatDiopter(oi.cilindrico)})
-              </span>
-            </div>
-
-            {compatibleLenses.length === 0 ? (
-              <div className="p-4 border border-amber-300 bg-amber-50 rounded-md text-xs text-amber-900">
-                Ningún cristal del catálogo estándar cubre simultáneamente esta graduación y combinación de tratamientos. Quita algún tratamiento incompatible o revisa los motivos de bloqueo abajo.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {compatibleLenses.map((lens) => {
-                  const isChosen = activeLens?.id === lens.id;
-                  return (
-                    <button
-                      key={lens.id}
-                      type="button"
-                      onClick={() => setSelectedLensId(lens.id)}
-                      className={`text-left p-3.5 rounded-lg border transition-colors flex flex-col justify-between ${
-                        isChosen
-                          ? 'border-teal-600 bg-teal-50/60 ring-1 ring-teal-600'
-                          : 'border-slate-200 hover:border-slate-300 bg-white'
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-900">{lens.nombre}</span>
-                          <span className="font-mono text-xs font-bold text-teal-800 shrink-0">
-                            n={lens.indice.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-1">
-                          {lens.tipo} · {lens.material}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-600 mt-1">
-                          Rango Esf: [{formatDiopter(lens.rangoEsfericoMin)} a{' '}
-                          {formatDiopter(lens.rangoEsfericoMax)}] · Cil máx:{' '}
-                          {formatDiopter(lens.rangoCilindricoMax)}
-                        </div>
-                      </div>
-                      <div className="mt-3 pt-2 border-t border-slate-200/80 flex items-center justify-between">
-                        <span className="text-xs font-mono font-bold text-slate-900">
-                          {formatCurrency(lens.precioBase)}
-                        </span>
-                        <span className="text-[11px] font-semibold text-teal-700">
-                          {isChosen ? '✓ Seleccionado' : 'Elegir cristal'}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Cristales Bloqueados por Rango Óptico o Tratamiento */}
-            {incompatibleLenses.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setShowBlockedLenses(!showBlockedLenses)}
-                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1.5"
-                >
-                  <Lock className="w-3.5 h-3.5 text-rose-600" />
-                  {showBlockedLenses ? 'Ocultar' : 'Ver'} productos bloqueados por validación óptica (
-                  {incompatibleLenses.length})
-                </button>
-
-                {showBlockedLenses && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 mt-2.5">
-                    {incompatibleLenses.map(({ lens, evaluation }) => (
-                      <div
-                        key={lens.id}
-                        className="p-3 rounded-md border border-slate-200 bg-slate-100/70 opacity-75 cursor-not-allowed text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-slate-700">
-                          <span className="font-semibold line-through">{lens.nombre}</span>
-                          <span className="font-mono text-[11px]">n={lens.indice.toFixed(2)}</span>
-                        </div>
-                        <div className="mt-1.5 space-y-0.5">
-                          {evaluation.reasons.map((reason, idx) => (
-                            <div
-                              key={idx}
-                              className="text-[11px] text-rose-700 font-medium flex items-center gap-1"
-                            >
-                              <span>•</span>
-                              <span>{reason}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* SECCIÓN 5: PREVISUALIZACIÓN (Índice - Grosor en ese marco) */}
-        <section className="space-y-2">
-          <div className="flex items-center gap-2 px-1">
-            <Eye className="w-4 h-4 text-teal-700" />
-            <h3 className="text-sm font-bold text-slate-900">
-              05. Previsualización Interactiva: Índice vs. Grosor en ese Marco
-            </h3>
-          </div>
-          <LensThicknessPreviewSvg
-            od={od}
-            oi={oi}
-            di={di}
-            ap={ap}
-            medidas={medidas}
-            selectedIndex={activeLens?.indice || 1.56}
-            onSelectIndexPreview={handleSelectIndexFromSimulator}
-          />
-        </section>
-
-        {/* SECCIÓN 6 Y 7: OBRA SOCIAL + FACTURACIÓN Y CUÁNDO RETIRA */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* SECCIÓN 6: OBRA SOCIAL */}
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="pb-3 border-b border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900">
-                06. Obra Social y Cobertura Automática
-              </h3>
-              <p className="text-xs text-slate-500">
-                Selecciona la Obra Social y el Plan para descontar automáticamente del subtotal.
-              </p>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Obra Social / Prepaga</label>
+              {/* Fila 2: Obra Social, Plan, Nro Afiliado, Pto Venta, Observación */}
+              <div className="col-span-2 sm:col-span-4 flex items-center gap-1.5">
+                <label className="font-bold text-slate-800 whitespace-nowrap w-20 text-right">
+                  Obra Social:
+                </label>
                 <select
                   value={obraSocialId}
                   onChange={(e) => {
-                    const newOsId = e.target.value;
-                    setObraSocialId(newOsId);
-                    const found = insurances.find((i) => i.id === newOsId);
+                    const nextOs = e.target.value;
+                    setObraSocialId(nextOs);
+                    const found = insurances.find((i) => i.id === nextOs);
                     setPlanId(found?.planes[0]?.id || '');
                   }}
-                  className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-600"
+                  className="flex-1 iron-input font-semibold"
                 >
-                  <option value="">Particular (Sin Obra Social)</option>
+                  <option value="">0 CONSUMIDOR FINAL (PARTICULAR)</option>
                   {insurances.map((ins) => (
                     <option key={ins.id} value={ins.id}>
                       {ins.nombre}
@@ -1184,353 +708,634 @@ export const WorkOrderModule: React.FC = () => {
                 </select>
               </div>
 
-              {selectedInsurance && (
-                <>
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">Plan de Cobertura</label>
-                    <select
-                      value={planId}
-                      onChange={(e) => setPlanId(e.target.value)}
-                      className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white focus:outline-none focus:border-teal-600"
-                    >
-                      {selectedInsurance.planes.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nombrePlan} ({p.porcentajeDescuentoCristales}% Crist. /{' '}
-                          {p.porcentajeDescuentoArmazon}% Arm.)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              <div className="col-span-1 sm:col-span-3 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Plan:</label>
+                <select
+                  value={planId}
+                  disabled={!selectedInsurance}
+                  onChange={(e) => setPlanId(e.target.value)}
+                  className="w-full iron-input"
+                >
+                  {!selectedInsurance ? (
+                    <option value="">Sin descuento O.S.</option>
+                  ) : (
+                    selectedInsurance.planes.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.nombrePlan} ({p.porcentajeDescuentoCristales}% Cr.)
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
 
-                  <div>
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Número de Credencial / Afiliado
-                    </label>
-                    <input
-                      type="text"
-                      value={numeroAfiliado}
-                      onChange={(e) => setNumeroAfiliado(e.target.value)}
-                      placeholder="Ej. 61-4920183-01"
-                      className="w-full font-mono border border-slate-300 rounded-md px-3 py-2 focus:outline-none focus:border-teal-600"
-                    />
-                  </div>
-                </>
-              )}
+              <div className="col-span-1 sm:col-span-2 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Afiliado:</label>
+                <input
+                  type="text"
+                  value={numeroAfiliado}
+                  onChange={(e) => setNumeroAfiliado(e.target.value)}
+                  placeholder="Credencial"
+                  className="w-full iron-input font-mono"
+                />
+              </div>
 
-              {selectedPlan && (
-                <div className="p-3 bg-teal-50 border border-teal-200 rounded-md space-y-1">
-                  <div className="font-semibold text-teal-900">
-                    Beneficio aplicado: {selectedInsurance?.nombre} — {selectedPlan.nombrePlan}
-                  </div>
-                  <div className="text-teal-800 font-mono text-[11px]">
-                    • {selectedPlan.porcentajeDescuentoCristales}% s/ Cristales ·{' '}
-                    {selectedPlan.porcentajeDescuentoArmazon}% s/ Armazón
-                    {selectedPlan.montoFijoCobertura > 0
-                      ? ` + Bono fijo ${formatCurrency(selectedPlan.montoFijoCobertura)}`
-                      : ''}
-                  </div>
-                  <div className="text-sm font-mono font-bold text-teal-900 pt-1">
-                    Bonificación O.S.: -{formatCurrency(descuentoOS)}
-                  </div>
+              <div className="col-span-2 sm:col-span-3 flex items-center gap-1">
+                <label className="font-bold text-slate-800 whitespace-nowrap">Obs:</label>
+                <input
+                  type="text"
+                  value={obsGeneral}
+                  onChange={(e) => setObsGeneral(e.target.value)}
+                  placeholder="Observación taller / receta..."
+                  className="w-full iron-input"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* GROUPBOX 2: RECETA ÓPTICA COMPACTA + MEDIDAS MARCO + CUÁNDO RETIRA */}
+        <section className="iron-groupbox px-2.5 py-2 shrink-0">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-center text-xs">
+            {/* Matriz OD / OI */}
+            <div className="lg:col-span-5 space-y-1">
+              <div className="grid grid-cols-9 gap-1 items-center font-bold text-[11px] text-slate-700">
+                <span className="col-span-1 text-[#003366]">RECETA</span>
+                <span className="col-span-2 text-center">Esférico</span>
+                <span className="col-span-2 text-center">Cilíndrico</span>
+                <span className="col-span-2 text-center">Eje (0-180°)</span>
+                <span className="col-span-2 text-center">Adición</span>
+              </div>
+
+              {/* Ojo Derecho */}
+              <div className="grid grid-cols-9 gap-1 items-center">
+                <span className="col-span-1 font-mono font-bold text-slate-900 bg-slate-200 px-1.5 py-1 rounded-xs text-center">
+                  OD
+                </span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={od.esferico}
+                  onChange={(e) => setOd({ ...od, esferico: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  step="0.25"
+                  value={od.cilindrico}
+                  onChange={(e) => setOd({ ...od, cilindrico: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={od.eje}
+                  onChange={(e) => setOd({ ...od, eje: parseInt(e.target.value, 10) || 0 })}
+                  className="col-span-2 iron-input font-mono text-center"
+                />
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0}
+                  value={od.adicion || 0}
+                  onChange={(e) => setOd({ ...od, adicion: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono text-center"
+                />
+              </div>
+
+              {/* Ojo Izquierdo */}
+              <div className="grid grid-cols-9 gap-1 items-center">
+                <span className="col-span-1 font-mono font-bold text-slate-900 bg-slate-200 px-1.5 py-1 rounded-xs text-center">
+                  OI
+                </span>
+                <input
+                  type="number"
+                  step="0.25"
+                  value={oi.esferico}
+                  onChange={(e) => setOi({ ...oi, esferico: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  step="0.25"
+                  value={oi.cilindrico}
+                  onChange={(e) => setOi({ ...oi, cilindrico: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono font-bold text-center"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={oi.eje}
+                  onChange={(e) => setOi({ ...oi, eje: parseInt(e.target.value, 10) || 0 })}
+                  className="col-span-2 iron-input font-mono text-center"
+                />
+                <input
+                  type="number"
+                  step="0.25"
+                  min={0}
+                  value={oi.adicion || 0}
+                  onChange={(e) => setOi({ ...oi, adicion: parseFloat(e.target.value) || 0 })}
+                  className="col-span-2 iron-input font-mono text-center"
+                />
+              </div>
+            </div>
+
+            {/* DI / AP + Medidas Armazón + Botón Previsualización de Grosor */}
+            <div className="lg:col-span-4 space-y-1.5 border-t lg:border-t-0 lg:border-x border-slate-300 pt-1.5 lg:pt-0 lg:px-2.5">
+              <div className="grid grid-cols-6 gap-1 text-center">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">DI (mm)</label>
+                  <input
+                    type="number"
+                    value={di}
+                    onChange={(e) => setDi(Number(e.target.value) || 62)}
+                    className="w-full iron-input font-mono font-bold text-center px-1"
+                  />
                 </div>
-              )}
-            </div>
-          </section>
-
-          {/* SECCIÓN 7: FACTURACIÓN Y CUÁNDO RETIRA */}
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between space-y-4">
-            <div className="pb-3 border-b border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900">
-                07. Facturación, Seña y Compromiso de Entrega (Cuándo Retira)
-              </h3>
-              <p className="text-xs text-slate-500">
-                Liquida el saldo pendiente de cobro y genera el comprobante foliado con código de barras.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
-              <div className="p-3 rounded-md bg-slate-50 border border-slate-200">
-                <span className="text-slate-500 block">Subtotal (Armazón + Cristal)</span>
-                <span className="text-base font-bold text-slate-900 mt-0.5 block tabular-nums">
-                  {formatCurrency(subtotal)}
-                </span>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">AP (mm)</label>
+                  <input
+                    type="number"
+                    value={ap}
+                    onChange={(e) => setAp(Number(e.target.value) || 21)}
+                    className="w-full iron-input font-mono font-bold text-center px-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">Calibre</label>
+                  <input
+                    type="number"
+                    value={medidas.calibreA}
+                    onChange={(e) => setMedidas({ ...medidas, calibreA: Number(e.target.value) })}
+                    className="w-full iron-input font-mono text-center px-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">Puente</label>
+                  <input
+                    type="number"
+                    value={medidas.puenteDBL}
+                    onChange={(e) => setMedidas({ ...medidas, puenteDBL: Number(e.target.value) })}
+                    className="w-full iron-input font-mono text-center px-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">Altura</label>
+                  <input
+                    type="number"
+                    value={medidas.alturaB}
+                    onChange={(e) => setMedidas({ ...medidas, alturaB: Number(e.target.value) })}
+                    className="w-full iron-input font-mono text-center px-1"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700">Diag.</label>
+                  <input
+                    type="number"
+                    value={medidas.diagonalED}
+                    onChange={(e) => setMedidas({ ...medidas, diagonalED: Number(e.target.value) })}
+                    className="w-full iron-input font-mono text-center px-1"
+                  />
+                </div>
               </div>
-              <div className="p-3 rounded-md bg-teal-50/70 border border-teal-200">
-                <span className="text-teal-800 block">Descuento Obra Social</span>
-                <span className="text-base font-bold text-teal-800 mt-0.5 block tabular-nums">
-                  -{formatCurrency(descuentoOS)}
-                </span>
-              </div>
-              <div className="p-3 rounded-md bg-slate-100 border border-slate-300">
-                <span className="text-slate-700 font-semibold block">Total Neto a Pagar</span>
-                <span className="text-base font-bold text-slate-900 mt-0.5 block tabular-nums">
-                  {formatCurrency(totalNeto)}
-                </span>
+
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setThicknessModalOpen(true)}
+                  className="flex-1 iron-btn-classic py-1 px-2 text-xs flex items-center justify-center gap-1.5 text-[#003366]"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>
+                    Ver Grosor (n={activeLens?.indice.toFixed(2) || '1.56'} · Borde OD{' '}
+                    {thickness.odBordeMm}mm)
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOd({ esferico: -7.5, cilindrico: -2.75, eje: 175, adicion: 0 });
+                    setOi({ esferico: -8.25, cilindrico: -3.25, eje: 10, adicion: 0 });
+                  }}
+                  title="Probar bloqueo automático con receta alta"
+                  className="px-2 py-1 iron-btn-classic text-[11px]"
+                >
+                  Ej. Alta
+                </button>
               </div>
             </div>
 
-            {/* Seña y Forma de pago */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end text-xs">
-              <div>
-                <label className="flex items-center gap-2 font-semibold text-slate-800 mb-1.5 cursor-pointer">
+            {/* Cuándo Retira (Día y Hora) + Estado de Cristales Compatibles */}
+            <div className="lg:col-span-3 space-y-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-800 mb-0.5">
+                    Retira Día *:
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={fechaRetiro}
+                    onChange={(e) => setFechaRetiro(e.target.value)}
+                    className="w-full iron-input font-mono text-xs px-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-800 mb-0.5">
+                    Hora *:
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    value={horaRetiro}
+                    onChange={(e) => setHoraRetiro(e.target.value)}
+                    className="w-full iron-input font-mono text-xs px-1.5"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openSelector('cristales')}
+                className={`w-full py-1 px-2 rounded-xs border text-xs font-bold flex items-center justify-between ${
+                  compatibleLenses.length > 0
+                    ? 'bg-emerald-50 border-emerald-600 text-emerald-950 hover:bg-emerald-100'
+                    : 'bg-amber-100 border-amber-600 text-amber-950'
+                }`}
+              >
+                <span>
+                  Cristales aptos p/ receta: {compatibleLenses.length}/{lenses.length}
+                </span>
+                <span className="underline">Cambiar (F3)</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* GRILLA CENTRAL VERDE CLARO ESTILO IRON + BOTONERA VERTICAL [+ F1] [Del] */}
+        <section className="flex-1 min-h-[120px] flex gap-1 overflow-hidden">
+          {/* Botonera vertical izquierda idéntica a Capturas 1 y 2 */}
+          <div className="w-11 shrink-0 flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => openSelector('rubros')}
+              title="Agregar o Cambiar Producto / Armazón / Cristal (F1)"
+              className="py-2 bg-gradient-to-b from-[#2a7de1] to-[#1455a6] hover:from-[#3b8cf0] hover:to-[#1964c2] border border-[#0d3b75] text-white rounded-xs flex flex-col items-center justify-center shadow-2xs"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span className="text-[11px] font-bold font-mono">F1</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThicknessModalOpen(true)}
+              title="Previsualización de Grosor en ese Marco"
+              className="py-2 bg-gradient-to-b from-[#2a7de1] to-[#1455a6] hover:from-[#3b8cf0] hover:to-[#1964c2] border border-[#0d3b75] text-white rounded-xs flex flex-col items-center justify-center shadow-2xs"
+            >
+              <Eye className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDeleteSelectedLine}
+              title="Quitar renglón seleccionado (Del / F4)"
+              className="py-2 bg-gradient-to-b from-[#2a7de1] to-[#1455a6] hover:from-rose-600 hover:to-rose-800 border border-[#0d3b75] text-white rounded-xs flex flex-col items-center justify-center shadow-2xs"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span className="text-[10px] font-bold">Del</span>
+            </button>
+          </div>
+
+          {/* Planilla Verde Claro estilo IRON */}
+          <div className="flex-1 iron-grid-surface overflow-y-auto">
+            <table className="w-full border-collapse text-[13px]">
+              <thead className="sticky top-0 z-10 bg-[#c8ced6] text-slate-900 border-b border-slate-500 text-xs font-bold">
+                <tr>
+                  <th className="py-1.5 px-2.5 text-left w-16 border-r border-slate-400">
+                    Código
+                  </th>
+                  <th className="py-1.5 px-3 text-left border-r border-slate-400">
+                    Detalle (Doble clic en 001 o 002 para cambiar Armazón o Cristal)
+                  </th>
+                  <th className="py-1.5 px-2 text-right w-16 border-r border-slate-400">
+                    Cantidad
+                  </th>
+                  <th className="py-1.5 px-2.5 text-right w-28 border-r border-slate-400">
+                    Unitario c/IVA
+                  </th>
+                  <th className="py-1.5 px-2.5 text-right w-28 border-r border-slate-400 bg-[#b8deb8]">
+                    Subtotal
+                  </th>
+                  <th className="py-1.5 px-2 text-center w-20 border-r border-slate-400">
+                    Tipo Iva
+                  </th>
+                  <th className="py-1.5 px-3 text-right w-32 bg-[#e8cfa6]">Importe Final</th>
+                </tr>
+              </thead>
+              <tbody>
+                {gridLines.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-600">
+                      Presiona <strong>+ F1</strong> para seleccionar Armazón, Cristales o
+                      Productos.
+                    </td>
+                  </tr>
+                ) : (
+                  gridLines.map((line) => {
+                    const isSelected = selectedRowKey === line.id;
+                    return (
+                      <tr
+                        key={line.id}
+                        onClick={() => setSelectedRowKey(line.id)}
+                        onDoubleClick={() => {
+                          if (line.kind === 'armazon') openSelector('armazones');
+                          else if (line.kind === 'cristal' || line.kind === 'tratamiento')
+                            openSelector('cristales');
+                          else openSelector('rubros');
+                        }}
+                        className={`border-b border-[#c5dcc5] cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#2da42d] text-white font-semibold'
+                            : 'hover:bg-[#dcf2dc] text-slate-900'
+                        }`}
+                      >
+                        <td className="py-1.5 px-2.5 font-mono border-r border-[#bed6be]">
+                          {line.codigo}
+                        </td>
+                        <td className="py-1.5 px-3 border-r border-[#bed6be]">{line.detalle}</td>
+                        <td className="py-1.5 px-2 text-right font-mono border-r border-[#bed6be]">
+                          {line.cantidad}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right font-mono border-r border-[#bed6be]">
+                          {formatCurrency(line.unitario)}
+                        </td>
+                        <td
+                          className={`py-1.5 px-2.5 text-right font-mono border-r border-[#bed6be] ${
+                            isSelected ? 'bg-[#248f24] text-white' : 'bg-[#aee8ae] text-slate-950'
+                          }`}
+                        >
+                          {formatCurrency(line.subtotal)}
+                        </td>
+                        <td className="py-1.5 px-2 text-center font-mono border-r border-[#bed6be]">
+                          {line.ivaPorcentaje} %
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono font-bold">
+                          {formatCurrency(line.importeFinal)}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+
+                {!includeFrame && !onlyContactLenses && (
+                  <tr className="bg-amber-50/80 border-b border-amber-200 text-xs text-amber-950">
+                    <td className="py-1 px-2.5 font-mono">001</td>
+                    <td colSpan={6} className="py-1 px-3 flex items-center justify-between">
+                      <span>Armazón propio del paciente (sin cargo de marco).</span>
+                      <button
+                        type="button"
+                        onClick={() => openSelector('armazones')}
+                        className="underline font-bold text-[#003366]"
+                      >
+                        + Agregar Armazón del Stock
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* PIE DE TOTALES HUNDIDOS + SEÑA Y SALDO (Idéntico al pie de Captura 2) */}
+        <section className="iron-groupbox px-3 py-1.5 shrink-0">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">Subtotal Bruto</label>
+              <div className="iron-sunken-box px-2.5 py-1 text-right font-mono text-[15px] font-bold text-slate-900">
+                {formatCurrency(subtotal)}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-emerald-900">
+                Dto. Obra Social ({selectedInsurance?.nombre || 'Part.'})
+              </label>
+              <div className="iron-sunken-box px-2.5 py-1 text-right font-mono text-[15px] font-bold text-emerald-800">
+                -{formatCurrency(descuentoOS)}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-900">Total Orden</label>
+              <div className="iron-sunken-box px-2.5 py-1 text-right font-mono text-[15px] font-extrabold text-slate-950">
+                {formatCurrency(totalNeto)}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700">Forma Pago</label>
+              <select
+                value={formaPago}
+                onChange={(e) => setFormaPago(e.target.value as PaymentMethod)}
+                className="w-full iron-input font-semibold"
+              >
+                {PAYMENT_METHODS.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {pm}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-800">
+                <label className="flex items-center gap-1 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={dejaSena}
                     onChange={(e) => setDejaSena(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                   />
-                  <span>¿Deja Seña al encargar?</span>
+                  <span>Seña ($)</span>
                 </label>
-                <input
-                  type="number"
-                  disabled={!dejaSena}
-                  min={0}
-                  max={totalNeto}
-                  value={dejaSena ? montoSena : 0}
-                  onChange={(e) => setMontoSena(Number(e.target.value))}
-                  className="w-full font-mono font-bold border border-slate-300 rounded-md px-3 py-2 disabled:bg-slate-100"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1.5">Forma de Pago</label>
-                <select
-                  value={formaPago}
-                  onChange={(e) => setFormaPago(e.target.value as PaymentMethod)}
-                  className="w-full border border-slate-300 rounded-md px-3 py-2 bg-white"
-                >
-                  {PAYMENT_METHODS.map((pm) => (
-                    <option key={pm} value={pm}>
-                      {pm}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="bg-slate-900 text-white p-3 rounded-md font-mono">
-                <span className="text-[11px] text-slate-300 block">SALDO PENDIENTE AL RETIRAR</span>
-                <span className="text-xl font-bold text-teal-400 tabular-nums">
-                  {formatCurrency(saldoPendiente)}
-                </span>
-              </div>
-            </div>
-
-            {/* Cuándo Retira: Día y Hora obligatorios */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 text-xs">
-              <div>
-                <label className="flex items-center gap-1.5 font-semibold text-slate-800 mb-1">
-                  <Calendar className="w-3.5 h-3.5 text-teal-700" />
-                  <span>Cuándo Retira — Día de Entrega *</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={fechaRetiro}
-                  onChange={(e) => setFechaRetiro(e.target.value)}
-                  className="w-full font-mono border border-slate-300 rounded-md px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="flex items-center gap-1.5 font-semibold text-slate-800 mb-1">
-                  <Clock className="w-3.5 h-3.5 text-teal-700" />
-                  <span>Cuándo Retira — Hora Estimada *</span>
-                </label>
-                <input
-                  type="time"
-                  required
-                  value={horaRetiro}
-                  onChange={(e) => setHoraRetiro(e.target.value)}
-                  className="w-full font-mono border border-slate-300 rounded-md px-3 py-2"
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 flex justify-end">
-              <button
-                type="submit"
-                className="w-full sm:w-auto px-6 py-3 bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm rounded-md shadow-xs transition-colors"
-              >
-                Guardar O.T. #{nextOTNumber} y Generar Comprobante Imprimible
-              </button>
-            </div>
-          </section>
-        </div>
-      </form>
-
-      {/* Modal Rápido: + Nuevo Armazón con Compresor WebP Canvas */}
-      {showNewFrameModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 shadow-xl space-y-4 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <h4 className="text-sm font-bold text-slate-900">
-                  Alta Rápida de Armazón (Compresión WebP &lt; 25 KB)
-                </h4>
-                <p className="text-slate-500">
-                  Código automático asignado: <strong className="font-mono">{nextFrameBarcode()}</strong>
-                </p>
-              </div>
-              <BarcodeSvg code={nextFrameBarcode()} height={26} />
-            </div>
-
-            <form onSubmit={handleSaveNewFrame} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Marca *</label>
-                  <input
-                    type="text"
-                    required
-                    value={newFrameMarca}
-                    onChange={(e) => setNewFrameMarca(e.target.value)}
-                    placeholder="Ej. Ray-Ban"
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Modelo / Color</label>
-                  <input
-                    type="text"
-                    value={newFrameModelo}
-                    onChange={(e) => setNewFrameModelo(e.target.value)}
-                    placeholder="Ej. Aviator Gold"
-                    className="w-full border border-slate-300 rounded px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Material</label>
-                  <select
-                    value={newFrameMaterial}
-                    onChange={(e) => setNewFrameMaterial(e.target.value as FrameMaterial)}
-                    className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
-                  >
-                    {FRAME_MATERIALS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Precio ($)</label>
-                  <input
-                    type="number"
-                    value={newFramePrecio}
-                    onChange={(e) => setNewFramePrecio(Number(e.target.value))}
-                    className="w-full font-mono border border-slate-300 rounded px-2.5 py-1.5"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Stock Inicial</label>
-                  <input
-                    type="number"
-                    value={newFrameStock}
-                    onChange={(e) => setNewFrameStock(Number(e.target.value))}
-                    className="w-full font-mono border border-slate-300 rounded px-2.5 py-1.5"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2">
-                <div>
-                  <label className="block text-slate-600 mb-1">Calibre A</label>
-                  <input
-                    type="number"
-                    value={newFrameMedidas.calibreA}
-                    onChange={(e) =>
-                      setNewFrameMedidas({ ...newFrameMedidas, calibreA: Number(e.target.value) })
-                    }
-                    className="w-full font-mono border border-slate-300 rounded px-2 py-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">Puente DBL</label>
-                  <input
-                    type="number"
-                    value={newFrameMedidas.puenteDBL}
-                    onChange={(e) =>
-                      setNewFrameMedidas({ ...newFrameMedidas, puenteDBL: Number(e.target.value) })
-                    }
-                    className="w-full font-mono border border-slate-300 rounded px-2 py-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">Altura B</label>
-                  <input
-                    type="number"
-                    value={newFrameMedidas.alturaB}
-                    onChange={(e) =>
-                      setNewFrameMedidas({ ...newFrameMedidas, alturaB: Number(e.target.value) })
-                    }
-                    className="w-full font-mono border border-slate-300 rounded px-2 py-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 mb-1">Diag. ED</label>
-                  <input
-                    type="number"
-                    value={newFrameMedidas.diagonalED}
-                    onChange={(e) =>
-                      setNewFrameMedidas({ ...newFrameMedidas, diagonalED: Number(e.target.value) })
-                    }
-                    className="w-full font-mono border border-slate-300 rounded px-2 py-1"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Foto del Armazón (Subir archivo para comprimir a 320x240 WebP o pegar URL)
-                </label>
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded cursor-pointer font-medium shrink-0">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>Subir Foto</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleNewFrameImageUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    value={newFramePhotoBase64}
-                    onChange={(e) => setNewFramePhotoBase64(e.target.value)}
-                    placeholder="O pegar URL / data:image/webp;base64..."
-                    className="w-full font-mono border border-slate-300 rounded px-2.5 py-1.5"
-                  />
-                </div>
-                {newFramePhotoSizeKb > 0 && (
-                  <p className="text-[11px] text-teal-700 font-mono mt-1">
-                    ✓ Imagen comprimida con Canvas a 320x240px WebP ({newFramePhotoSizeKb} KB — apta para Firestore Spark)
-                  </p>
+                {dejaSena && totalNeto > 0 && (
+                  <span className="space-x-1 font-mono text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setMontoSena(Math.round(totalNeto * 0.5))}
+                      className="underline text-[#003366]"
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMontoSena(totalNeto)}
+                      className="underline text-[#003366]"
+                    >
+                      Total
+                    </button>
+                  </span>
                 )}
               </div>
+              <input
+                type="number"
+                disabled={!dejaSena}
+                min={0}
+                value={dejaSena ? montoSena : 0}
+                onChange={(e) => setMontoSena(Math.max(0, Number(e.target.value)))}
+                className="w-full iron-input font-mono font-bold text-right"
+              />
+            </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setShowNewFrameModal(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-md text-slate-700"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-teal-700 text-white font-semibold rounded-md"
-                >
-                  Guardar y Seleccionar Armazón
-                </button>
+            <div>
+              <label className="block text-[11px] font-extrabold text-[#003366]">
+                SALDO AL RETIRAR
+              </label>
+              <div
+                className={`iron-sunken-box px-2.5 py-1 text-right font-mono text-base font-extrabold ${
+                  saldoPendiente > 0
+                    ? 'bg-amber-50 text-amber-900 border-amber-600'
+                    : 'bg-emerald-50 text-emerald-900 border-emerald-600'
+                }`}
+              >
+                {formatCurrency(saldoPendiente)}
               </div>
-            </form>
+            </div>
+          </div>
+
+          {dejaSena && montoSena > totalNeto && (
+            <div className="text-[11px] text-amber-800 font-semibold mt-1 flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>
+                La seña ingresada supera el total neto ({formatCurrency(totalNeto)}); se tomará
+                como cancelación total.
+              </span>
+            </div>
+          )}
+        </section>
+      </form>
+
+      {/* MODAL +F1: SELECCIONAR PRODUCTO ESTILO IRON */}
+      <ProductSelectorModalF1
+        isOpen={selectorOpen}
+        initialCategory={selectorCategory}
+        onClose={() => setSelectorOpen(false)}
+        od={od}
+        oi={oi}
+        frames={frames}
+        selectedFrameId={selectedFrameId}
+        onSelectFrame={handleSelectFrame}
+        onCreateNewFrame={addOrUpdateFrame}
+        nextFrameBarcode={nextFrameBarcode}
+        lenses={lenses}
+        selectedLensId={activeLens?.id || selectedLensId}
+        onSelectLens={(lens) => setSelectedLensId(lens.id)}
+        onlyContactLenses={onlyContactLenses}
+        onToggleContactLenses={setOnlyContactLenses}
+        selectedTreatments={selectedTreatments}
+        onToggleTreatment={toggleTreatment}
+        accessories={accessories}
+        onAddExtraLine={(line) => setExtraLines((prev) => [...prev, line])}
+      />
+
+      {/* MODAL BUSCAR PACIENTE EXISTENTE */}
+      {clientModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+          <div className="w-full max-w-2xl bg-[#e3e7ed] border-2 border-slate-600 shadow-2xl rounded-xs overflow-hidden">
+            <div className="iron-banner px-4 py-2 flex items-center justify-between">
+              <span className="font-bold text-xs">SELECCIONAR CLIENTE / PACIENTE</span>
+              <button type="button" onClick={() => setClientModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 space-y-2">
+              <input
+                type="text"
+                autoFocus
+                value={clientSearchQuery}
+                onChange={(e) => setClientSearchQuery(e.target.value)}
+                placeholder="Buscar por Apellido, DNI o Número de Afiliado..."
+                className="w-full iron-input"
+              />
+              <div className="max-h-64 overflow-y-auto bg-white border border-slate-400">
+                <table className="w-full border-collapse text-xs">
+                  <thead className="bg-[#dfe4ec] border-b border-slate-400 font-bold">
+                    <tr>
+                      <th className="py-1.5 px-3 text-left">Razón Social</th>
+                      <th className="py-1.5 px-2 text-left">DNI</th>
+                      <th className="py-1.5 px-2 text-left">Teléfono</th>
+                      <th className="py-1.5 px-2 text-left">Afiliado</th>
+                      <th className="py-1.5 px-2 text-center">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredModalClients.map((c) => (
+                      <tr
+                        key={c.id}
+                        onDoubleClick={() => handleSelectClient(c)}
+                        className="border-b border-slate-200 hover:bg-emerald-50 cursor-pointer"
+                      >
+                        <td className="py-1.5 px-3 font-bold">{c.nombre}</td>
+                        <td className="py-1.5 px-2 font-mono">{c.dni}</td>
+                        <td className="py-1.5 px-2 font-mono">{c.telefono}</td>
+                        <td className="py-1.5 px-2 font-mono">{c.numeroAfiliado || '-'}</td>
+                        <td className="py-1.5 px-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectClient(c)}
+                            className="px-2 py-0.5 iron-btn-primary text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3 h-3" /> Elegir
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modal de Comprobante Imprimible de la O.T. */}
+      {/* MODAL DE PREVISUALIZACIÓN DE GROSOR EN ESE MARCO (Vista Previa) */}
+      {thicknessModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <div className="w-full max-w-4xl bg-[#e3e7ed] border-2 border-slate-600 shadow-2xl rounded-xs overflow-hidden">
+            <div className="iron-banner px-4 py-2 flex items-center justify-between">
+              <span className="font-bold text-xs">
+                VISTA PREVIA ÓPTICA — ÍNDICE Y GROSOR ESTIMADO EN ESE MARCO
+              </span>
+              <button type="button" onClick={() => setThicknessModalOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4">
+              <LensThicknessPreviewSvg
+                od={od}
+                oi={oi}
+                di={di}
+                ap={ap}
+                medidas={medidas}
+                selectedIndex={activeLens?.indice || 1.56}
+                onSelectIndexPreview={handleSelectIndexFromSimulator}
+              />
+              <div className="flex justify-end pt-3">
+                <button
+                  type="button"
+                  onClick={() => setThicknessModalOpen(false)}
+                  className="px-5 py-1.5 iron-btn-primary text-xs"
+                >
+                  Cerrar Vista Previa
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL COMPROBANTE IMPRIMIBLE DE LA O.T. */}
       <WorkOrderReceiptModal
         order={createdOrderForPrint}
         onClose={() => setCreatedOrderForPrint(null)}

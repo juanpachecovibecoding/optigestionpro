@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Copy,
@@ -7,6 +7,7 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { useIronShell } from '../../context/IronShellContext';
 import { useOptical } from '../../context/OpticalContext';
 import { formatCurrency, formatDiopter } from '../../utils/optics';
 
@@ -162,7 +163,9 @@ export const StatisticsOrderModule: React.FC = () => {
     return items;
   }, [prescriptionRanking, frames, accessories]);
 
-  const handleExportSupplierCsv = () => {
+  const { setFooterActions } = useIronShell();
+
+  const handleExportSupplierCsv = useCallback(() => {
     const headers = ['Categoria', 'Producto_Solicitado', 'Motivo_Rotacion_Stock', 'Cantidad_A_Pedir'];
     const rows = suggestedOrderItems.map((it) => [
       `"${it.tipo}"`,
@@ -179,7 +182,15 @@ export const StatisticsOrderModule: React.FC = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-  };
+  }, [suggestedOrderItems, dateTo]);
+
+  useEffect(() => {
+    setFooterActions({
+      f2Active: false,
+      statusHint: 'Estadísticas Para Hacer Pedido · Botón Excel exporta el pedido sugerido',
+      onExcel: handleExportSupplierCsv,
+    });
+  }, [setFooterActions, handleExportSupplierCsv]);
 
   const handleCopyWhatsAppOrder = () => {
     const lines = [
@@ -200,14 +211,14 @@ export const StatisticsOrderModule: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado y Filtro por Rango de Fechas */}
-      <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="iron-groupbox px-4 py-3 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="text-xs font-mono font-semibold text-teal-700">
-            INTELIGENCIA DE COMPRAS · ↓ PARA HACER PEDIDO A LABORATORIO Y PROVEEDORES
-          </div>
-          <h2 className="text-xl font-bold text-slate-900 mt-0.5">
-            Estadísticas de Rotación Dióptrica, Materiales, Demografía y Reposición
+          <h2 className="text-base font-bold text-[#003366]">
+            Estadísticas de Rotación Dióptrica, Materiales, Demografía y Pedido Sugerido
           </h2>
+          <p className="text-xs text-slate-600">
+            Resumen analítico de Órdenes de Trabajo, Armazones, Accesorios y Contactología para reposición
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">

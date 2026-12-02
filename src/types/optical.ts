@@ -5,6 +5,7 @@ export interface Client {
   nombre: string;
   dni: string;
   telefono: string;
+  direccion?: string;
   edad: number;
   sexo: Sexo;
   obraSocialId: string;
@@ -55,13 +56,14 @@ export type LensTreatment =
 
 export interface LensCatalogItem {
   id: string;
+  codigoRubro?: string;
   nombre: string;
   tipo: LensType;
   material: LensMaterial;
   indice: RefractiveIndex;
   rangoEsfericoMin: number;
   rangoEsfericoMax: number;
-  rangoCilindricoMax: number; // e.g. -4.00 (checked by abs(cil) <= abs(rangoCilindricoMax))
+  rangoCilindricoMax: number;
   tratamientosCompatibles: LensTreatment[];
   precioBase: number;
 }
@@ -89,6 +91,7 @@ export interface EyePrescription {
 
 export type PaymentMethod =
   | 'Efectivo'
+  | 'Contado'
   | 'Transferencia'
   | 'Tarjeta Débito'
   | 'Tarjeta Crédito'
@@ -107,23 +110,60 @@ export interface EstimatedThickness {
   oiCentroMm: number;
 }
 
+export interface IronRubroItem {
+  clave: number;
+  codigo: string;
+  detalle: string;
+  precioSugerido: number;
+  ivaPorcentaje: number;
+  categoria:
+    | 'armazon'
+    | 'cristal'
+    | 'contacto'
+    | 'tratamiento'
+    | 'accesorio'
+    | 'compostura'
+    | 'modulo_convenio'
+    | 'otro';
+}
+
+export interface IronInvoiceLine {
+  id: string;
+  codigo: string;
+  detalle: string;
+  cantidad: number;
+  unitario: number;
+  subtotal: number;
+  ivaPorcentaje: number;
+  importeFinal: number;
+  kind: 'armazon' | 'cristal' | 'tratamiento' | 'accesorio' | 'modulo' | 'otro';
+  refId?: string;
+}
+
 export interface WorkOrder {
   id: string;
-  numeroOT: number; // Secuencial/foliado para el Libro Recetario
+  numeroOT: number;
+  libro?: number;
+  pagina?: number;
+  puntoVenta?: string;
+  tipoComprobante?: string;
+  obsGeneral?: string;
+  renglones?: IronInvoiceLine[];
   fechaCreacion: string;
   cliente: {
     clienteId: string;
     nombre: string;
     dni: string;
     telefono: string;
+    direccion?: string;
     edad: number;
     sexo: Sexo;
   };
   graduacion: {
     od: EyePrescription;
     oi: EyePrescription;
-    di: number; // Distancia Interpupilar en mm
-    ap: number; // Altura Pupilar en mm
+    di: number;
+    ap: number;
   };
   armazon: {
     frameId: string;
@@ -208,12 +248,12 @@ export interface ContactologyRecord {
   dni?: string;
   telefono?: string;
   fecha: string;
-  queratometriaOD: string; // e.g., "43.25 / 44.00 @ 90°"
-  queratometriaOI: string; // e.g., "43.50 / 44.25 @ 85°"
-  curvaBase: number; // e.g., 8.6
-  diametro: number; // e.g., 14.2
-  graduacionContactoOD: string; // e.g., "-2.75 esf"
-  graduacionContactoOI: string; // e.g., "-3.00 -0.75 x 180°"
+  queratometriaOD: string;
+  queratometriaOI: string;
+  curvaBase: number;
+  diametro: number;
+  graduacionContactoOD: string;
+  graduacionContactoOI: string;
   marcaLente: string;
   tipoReemplazo: ContactReplacementType;
   observacionesAdaptacion: string;
@@ -222,8 +262,9 @@ export interface ContactologyRecord {
 
 export interface AccessoryItem {
   id: string;
+  codigoRubro?: string;
   nombre: string;
-  categoria: 'Estuches' | 'Líquidos y Limpieza' | 'Cordones y Cadenas' | 'Paños Microfibra' | 'Otros';
+  categoria: 'Estuches' | 'Líquidos y Limpieza' | 'Cordones y Cadenas' | 'Paños Microfibra' | 'Anteojos de Sol' | 'Otros';
   precio: number;
   stock: number;
   codigoBarras: string;
