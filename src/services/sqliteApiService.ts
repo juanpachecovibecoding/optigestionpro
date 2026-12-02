@@ -7,6 +7,7 @@ import {
   Insurance,
   LensCatalogItem,
   RepairOrder,
+  Seller,
   WorkOrder,
 } from '../types/optical';
 
@@ -23,6 +24,7 @@ export interface SqliteServerStatus {
 }
 
 export interface BootstrapCollections {
+  sellers: Seller[];
   clients: Client[];
   frames: Frame[];
   lens_catalog: LensCatalogItem[];

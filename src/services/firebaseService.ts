@@ -18,6 +18,7 @@ import {
   INITIAL_INSURANCES,
   INITIAL_LENS_CATALOG,
   INITIAL_REPAIRS,
+  INITIAL_SELLERS,
   INITIAL_WORK_ORDERS,
 } from '../data/seedData';
 import { FirebaseConfigInput } from '../types/optical';
@@ -133,6 +134,10 @@ export async function seedInitialCatalogToFirestore(): Promise<{
   const batch = writeBatch(firestoreDb);
   let count = 0;
 
+  for (const item of INITIAL_SELLERS) {
+    batch.set(doc(firestoreDb, 'sellers', item.id), item);
+    count++;
+  }
   for (const item of INITIAL_CLIENTS) {
     batch.set(doc(firestoreDb, 'clients', item.id), item);
     count++;

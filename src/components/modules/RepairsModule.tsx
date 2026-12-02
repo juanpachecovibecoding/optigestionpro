@@ -28,12 +28,12 @@ const REPAIR_STATUSES: RepairStatus[] = [
 ];
 
 const PAYMENT_METHODS: PaymentMethod[] = [
-  'Contado',
   'Efectivo',
   'Transferencia',
-  'Tarjeta Débito',
-  'Tarjeta Crédito',
-  'QR / MercadoPago',
+  'Transferencia QR',
+  'Débito',
+  'Crédito',
+  'Cheque',
 ];
 
 export const RepairsModule: React.FC = () => {

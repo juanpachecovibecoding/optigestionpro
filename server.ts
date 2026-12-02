@@ -13,6 +13,7 @@ import {
   INITIAL_INSURANCES,
   INITIAL_LENS_CATALOG,
   INITIAL_REPAIRS,
+  INITIAL_SELLERS,
   INITIAL_WORK_ORDERS,
 } from './src/data/seedData';
 
@@ -49,6 +50,7 @@ db.exec(`
 `);
 
 const VALID_COLLECTIONS = new Set([
+  'sellers',
   'clients',
   'frames',
   'lens_catalog',
@@ -92,6 +94,7 @@ function seedDatabase(clearExisting = false): number {
     }
 
     const seedSets: Array<[string, Array<{ id: string }>]> = [
+      ['sellers', INITIAL_SELLERS],
       ['clients', INITIAL_CLIENTS],
       ['frames', INITIAL_FRAMES],
       ['lens_catalog', INITIAL_LENS_CATALOG],
@@ -239,6 +242,7 @@ async function startServer() {
     res.json({
       ok: true,
       data: {
+        sellers: getCollectionItems('sellers'),
         clients: getCollectionItems('clients'),
         frames: getCollectionItems('frames'),
         lens_catalog: getCollectionItems('lens_catalog'),
@@ -382,6 +386,7 @@ async function startServer() {
       version: 1,
       exportedAt: new Date().toISOString(),
       collections: {
+        sellers: getCollectionItems('sellers'),
         clients: getCollectionItems('clients'),
         frames: getCollectionItems('frames'),
         lens_catalog: getCollectionItems('lens_catalog'),

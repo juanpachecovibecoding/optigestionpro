@@ -14,6 +14,7 @@ import {
   AccessorySale,
   Frame,
   FrameMaterial,
+  FrameMountType,
   PaymentMethod,
 } from '../../types/optical';
 import {
@@ -24,20 +25,24 @@ import {
 import { BarcodeSvg } from '../BarcodeSvg';
 
 const FRAME_MATERIALS: FrameMaterial[] = [
-  'Acetato',
   'Metal',
+  'Zilo',
+  'Acetato',
   'Titanio',
   'TR90',
   'Inyectado',
   'Madera',
 ];
 
+const FRAME_MOUNTS: FrameMountType[] = ['Aro Completo', 'Ranurado', 'Montado al Aire'];
+
 const PAYMENT_METHODS: PaymentMethod[] = [
   'Efectivo',
   'Transferencia',
-  'Tarjeta Débito',
-  'Tarjeta Crédito',
-  'QR / MercadoPago',
+  'Transferencia QR',
+  'Débito',
+  'Crédito',
+  'Cheque',
 ];
 
 export const InventoryAndAccessoriesModule: React.FC = () => {
@@ -74,13 +79,16 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
   // Formulario Nuevo Armazón
   const [marca, setMarca] = useState('');
   const [modelo, setModelo] = useState('');
-  const [material, setMaterial] = useState<FrameMaterial>('Acetato');
+  const [material, setMaterial] = useState<FrameMaterial>('Zilo');
+  const [tipoMontaje, setTipoMontaje] = useState<FrameMountType>('Aro Completo');
+  const [esClipOn, setEsClipOn] = useState<boolean>(false);
   const [precio, setPrecio] = useState<number>(125000);
   const [stock, setStock] = useState<number>(4);
   const [calibreA, setCalibreA] = useState<number>(52);
   const [puenteDBL, setPuenteDBL] = useState<number>(18);
   const [alturaB, setAlturaB] = useState<number>(40);
   const [diagonalED, setDiagonalED] = useState<number>(55);
+  const [largoMm, setLargoMm] = useState<number>(140);
   const [fotoBase64, setFotoBase64] = useState<string>('');
   const [compressedSizeKb, setCompressedSizeKb] = useState<number>(0);
 
@@ -116,15 +124,18 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
       id: `frm-${Date.now()}`,
       codigoBarras: code,
       marca: marca.trim(),
-      modelo: modelo.trim() || ' Línea Óptica',
+      modelo: modelo.trim() || 'Línea Óptica',
       material,
+      tipoMontaje,
+      esClipOn,
       fotoBase64:
-        fotoBase64 || createFrameSvgDataUri(marca.trim(), material, '#0f766e'),
+        fotoBase64 || createFrameSvgDataUri(marca.trim(), material, '#003366'),
       medidas: {
         calibreA: Number(calibreA) || 52,
         puenteDBL: Number(puenteDBL) || 18,
         alturaB: Number(alturaB) || 40,
         diagonalED: Number(diagonalED) || 55,
+        largoMm: Number(largoMm) || 140,
       },
       precio: Number(precio) || 0,
       stock: Number(stock) || 1,
@@ -269,7 +280,7 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Material</label>
                 <select
@@ -285,6 +296,20 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
                 </select>
               </div>
               <div>
+                <label className="block font-semibold text-slate-700 mb-1">Tipo Montaje</label>
+                <select
+                  value={tipoMontaje}
+                  onChange={(e) => setTipoMontaje(e.target.value as FrameMountType)}
+                  className="w-full border border-slate-300 rounded px-2 py-2 bg-white"
+                >
+                  {FRAME_MOUNTS.map((mt) => (
+                    <option key={mt} value={mt}>
+                      {mt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="block font-semibold text-slate-700 mb-1">Precio ($)</label>
                 <input
                   type="number"
@@ -293,56 +318,75 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
                   className="w-full font-mono border border-slate-300 rounded px-2.5 py-2"
                 />
               </div>
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Stock</label>
-                <input
-                  type="number"
-                  value={stock}
-                  onChange={(e) => setStock(Number(e.target.value))}
-                  className="w-full font-mono border border-slate-300 rounded px-2.5 py-2"
-                />
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <label className="block font-semibold text-slate-700 mb-1">Stock</label>
+                  <input
+                    type="number"
+                    value={stock}
+                    onChange={(e) => setStock(Number(e.target.value))}
+                    className="w-full font-mono border border-slate-300 rounded px-2.5 py-2"
+                  />
+                </div>
+                <label className="flex items-center gap-1.5 pb-2 font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={esClipOn}
+                    onChange={(e) => setEsClipOn(e.target.checked)}
+                  />
+                  <span>Clip-On</span>
+                </label>
               </div>
             </div>
 
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Medidas Geométricas (mm)
+                Medidas Geométricas + Largo Patilla (mm)
               </label>
-              <div className="grid grid-cols-4 gap-2 font-mono">
+              <div className="grid grid-cols-5 gap-1.5 font-mono">
                 <div>
-                  <span className="text-[10px] text-slate-500 block">Calibre A</span>
+                  <span className="text-[10px] text-slate-500 block">Calibre</span>
                   <input
                     type="number"
                     value={calibreA}
                     onChange={(e) => setCalibreA(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1.5"
+                    className="w-full border border-slate-300 rounded px-1.5 py-1.5"
                   />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">Puente DBL</span>
+                  <span className="text-[10px] text-slate-500 block">Puente</span>
                   <input
                     type="number"
                     value={puenteDBL}
                     onChange={(e) => setPuenteDBL(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1.5"
+                    className="w-full border border-slate-300 rounded px-1.5 py-1.5"
                   />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">Altura B</span>
+                  <span className="text-[10px] text-slate-500 block">Altura</span>
                   <input
                     type="number"
                     value={alturaB}
                     onChange={(e) => setAlturaB(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1.5"
+                    className="w-full border border-slate-300 rounded px-1.5 py-1.5"
                   />
                 </div>
                 <div>
-                  <span className="text-[10px] text-slate-500 block">Diag. ED</span>
+                  <span className="text-[10px] text-slate-500 block">Diag.</span>
                   <input
                     type="number"
                     value={diagonalED}
                     onChange={(e) => setDiagonalED(Number(e.target.value))}
-                    className="w-full border border-slate-300 rounded px-2 py-1.5"
+                    className="w-full border border-slate-300 rounded px-1.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">Largo</span>
+                  <input
+                    type="number"
+                    value={largoMm}
+                    onChange={(e) => setLargoMm(Number(e.target.value))}
+                    className="w-full border border-slate-300 rounded px-1.5 py-1.5"
                   />
                 </div>
               </div>
@@ -416,11 +460,14 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
                       </button>
                     </div>
                     <div className="text-slate-600">
-                      Material: <strong>{frm.material}</strong>
+                      Material: <strong>{frm.material}</strong> ·{' '}
+                      <strong>{frm.tipoMontaje || 'Aro Completo'}</strong>
+                      {frm.esClipOn ? ' · Clip-On' : ''}
                     </div>
                     <div className="font-mono text-slate-500 text-[11px] mt-0.5">
                       Medidas: {frm.medidas.calibreA}□{frm.medidas.puenteDBL} · B:
-                      {frm.medidas.alturaB} · ED:{frm.medidas.diagonalED} mm
+                      {frm.medidas.alturaB} · ED:{frm.medidas.diagonalED} · L:
+                      {frm.medidas.largoMm || 140} mm
                     </div>
                   </div>
                 </div>
@@ -561,6 +608,8 @@ export const InventoryAndAccessoriesModule: React.FC = () => {
                     className="w-full border border-slate-300 rounded px-2 py-1.5 bg-white"
                   >
                     <option value="Líquidos y Limpieza">Líquidos y Limpieza</option>
+                    <option value="Anteojos de Sol">Anteojos de Sol</option>
+                    <option value="Material de Cirugía">Material de Cirugía</option>
                     <option value="Estuches">Estuches</option>
                     <option value="Cordones y Cadenas">Cordones y Cadenas</option>
                     <option value="Paños Microfibra">Paños Microfibra</option>

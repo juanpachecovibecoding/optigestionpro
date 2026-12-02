@@ -14,12 +14,12 @@ const WORK_ORDER_STATUSES: WorkOrderStatus[] = [
 ];
 
 const PAYMENT_METHODS: PaymentMethod[] = [
-  'Contado',
   'Efectivo',
   'Transferencia',
-  'Tarjeta Débito',
-  'Tarjeta Crédito',
-  'QR / MercadoPago',
+  'Transferencia QR',
+  'Débito',
+  'Crédito',
+  'Cheque',
 ];
 
 export const BooksAndOrdersModule: React.FC = () => {
@@ -325,9 +325,24 @@ export const BooksAndOrdersModule: React.FC = () => {
                       </td>
                       <td className="py-1.5 px-3 border-r border-[#c3dac3]">
                         <span className="font-bold">{order.obraSocial.nombreOS}</span>
+                        {order.vendedor && (
+                          <span className={`ml-1.5 text-[11px] font-mono ${isSel ? 'text-amber-200' : 'text-[#003366]'}`}>
+                            [Vend #{order.vendedor.numero}]
+                          </span>
+                        )}
                         <span className={`ml-2 text-xs ${isSel ? 'text-slate-200' : 'text-slate-600'}`}>
                           · {order.productoCristal.nombre}
                         </span>
+                        {order.productoCristal.esLaboratorio && (
+                          <span className="ml-1.5 px-1 py-0.2 bg-amber-300 text-amber-950 rounded-xs text-[10px] font-bold">
+                            LAB
+                          </span>
+                        )}
+                        {order.entrega.avisar && (
+                          <span className="ml-1 px-1 py-0.2 bg-sky-200 text-sky-950 rounded-xs text-[10px] font-bold">
+                            AVISAR
+                          </span>
+                        )}
                       </td>
                       <td
                         className="py-1 px-2 border-r border-[#c3dac3]"

@@ -22,14 +22,14 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
       <div className="bg-white border border-slate-200 rounded-lg max-w-3xl w-full shadow-xl overflow-hidden my-8">
-        {/* Top Control Bar (hidden on print) */}
+        {/* Control Bar */}
         <div className="no-print flex items-center justify-between px-6 py-4 bg-slate-900 text-white">
           <div>
             <h3 className="text-sm font-semibold">
               Comprobante de Orden de Trabajo — Folio Nº {order.numeroOT}
             </h3>
             <p className="text-xs text-slate-400">
-              Doble talón: Comprobante para el Paciente + Orden Técnica de Taller con Código de Barras
+              Doble talón: Comprobante Paciente + Orden Técnica de Taller con Código de Barras
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -53,17 +53,31 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
         </div>
 
         {/* Printable Document Area */}
-        <div className="p-6 space-y-6 text-slate-900 text-xs">
-          {/* TALÓN 1: PACIENTE */}
+        <div className="p-6 space-y-5 text-slate-900 text-xs">
+          {/* TALÓN 1: PACIENTE Y FACTURA */}
           <div className="border border-slate-300 rounded-md p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4 mb-4">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-3">
               <div>
                 <div className="text-base font-bold tracking-tight text-slate-900">
                   ÓPTICA SBODIO — ORDEN DE TRABAJO &amp; COMPROBANTE
                 </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  Talón para el Cliente · Presentar este comprobante al retirar su anteojo
+                <div className="text-xs text-slate-600 mt-0.5">
+                  Vendedor:{' '}
+                  <strong>
+                    {order.vendedor
+                      ? `#${order.vendedor.numero} ${order.vendedor.nombre}`
+                      : 'Mostrador'}
+                  </strong>{' '}
+                  {order.doctorNombre ? `· Dr./Dra.: ${order.doctorNombre}` : ''}
                 </div>
+                {order.factura && (
+                  <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                    Fact: {order.factura.numeroFactura || '-'} · Fecha:{' '}
+                    {order.factura.fechaFactura} · Ficha: {order.factura.numeroFicha || '-'} ·
+                    Facturó: {order.factura.facturo || '-'} · Entregó:{' '}
+                    {order.factura.entrego || '-'}
+                  </div>
+                )}
               </div>
               <div className="text-right font-mono">
                 <div className="text-sm font-bold text-slate-900">O.T. Nº {order.numeroOT}</div>
@@ -71,12 +85,12 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
                   Libro {order.libro || 160} · Pág. {order.pagina || '-'}
                 </div>
                 <div className="text-slate-500">
-                  Fecha: {new Date(order.fechaCreacion).toLocaleDateString('es-AR')}
+                  {new Date(order.fechaCreacion).toLocaleDateString('es-AR')}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-3">
               <div>
                 <span className="text-slate-500 block">Paciente:</span>
                 <span className="font-semibold text-sm">{order.cliente.nombre}</span>
@@ -98,13 +112,21 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
               <div className="bg-slate-50 p-2.5 rounded border border-slate-200">
                 <span className="text-slate-500 block">Compromiso de Entrega:</span>
                 <span className="font-bold text-sm text-teal-800 font-mono">
-                  {order.entrega.fechaRetiro} a las {order.entrega.horaRetiro} hs
+                  {order.entrega.avisar
+                    ? 'AVISAR POR WHATSAPP / TEL.'
+                    : `${order.entrega.fechaRetiro} a las ${order.entrega.horaRetiro} hs`}
                 </span>
                 <span className="text-slate-500 block mt-0.5">
                   Estado: {order.entrega.estado}
                 </span>
               </div>
             </div>
+
+            {order.observacionesEspeciales && (
+              <div className="mb-3 p-2.5 rounded bg-amber-50 border border-amber-400 text-amber-950 font-semibold">
+                OBSERVACIONES: {order.observacionesEspeciales}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t border-slate-200 font-mono">
               <div>
@@ -150,69 +172,75 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
               <div>
                 <div className="text-sm font-bold text-slate-900">
-                  FICHA TÉCNICA DE TALLER — O.T. FOLIO #{order.numeroOT}
+                  FICHA TÉCNICA DE TALLER — O.T. FOLIO #{order.numeroOT}{' '}
+                  <span
+                    className={`ml-2 px-2 py-0.5 rounded text-[11px] ${
+                      order.productoCristal.esLaboratorio
+                        ? 'bg-amber-200 text-amber-950'
+                        : 'bg-emerald-200 text-emerald-950'
+                    }`}
+                  >
+                    {order.productoCristal.esLaboratorio ? 'LABORATORIO' : 'STOCK'}
+                  </span>
                 </div>
                 <div className="text-slate-600 mt-0.5">
                   Paciente: <strong>{order.cliente.nombre}</strong> ({order.cliente.edad} años ·{' '}
-                  {order.cliente.sexo}) · Retira: <strong>{order.entrega.fechaRetiro}</strong>{' '}
-                  {order.entrega.horaRetiro} hs
+                  {order.cliente.sexo}) ·{' '}
+                  {order.entrega.avisar
+                    ? 'AVISAR al estar listo'
+                    : `Retira: ${order.entrega.fechaRetiro} ${order.entrega.horaRetiro} hs`}
                 </div>
               </div>
               <BarcodeSvg code={`OT-${order.numeroOT}`} height={34} />
             </div>
 
-            {/* Tabla de Graduación y Centros */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4">
               <div className="md:col-span-7">
                 <table className="w-full border-collapse border border-slate-300 font-mono text-xs">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700">
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-left">Ojo</th>
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-right">Esférico</th>
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-right">Cilíndrico</th>
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-right">Eje</th>
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-right">Adición</th>
-                      <th className="border border-slate-300 px-2.5 py-1.5 text-right">Espesor Est.</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-left">Ojo</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right">Esférico</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right">Cilíndrico</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right">Eje</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right">DI Ojo</th>
+                      <th className="border border-slate-300 px-2 py-1.5 text-right">Espesor Est.</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
-                      <td className="border border-slate-300 px-2.5 py-1.5 font-bold">OD</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 font-bold">OD</td>
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {formatDiopter(order.graduacion.od.esferico)}
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {formatDiopter(order.graduacion.od.cilindrico)}
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {order.graduacion.od.eje}°
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
-                        {order.graduacion.od.adicion
-                          ? `+${order.graduacion.od.adicion.toFixed(2)}`
-                          : '-'}
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
+                        {order.graduacion.diOD || (order.graduacion.di / 2).toFixed(1)} mm
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         C:{order.grosorEstimado.odCentroMm} / B:{order.grosorEstimado.odBordeMm}mm
                       </td>
                     </tr>
                     <tr>
-                      <td className="border border-slate-300 px-2.5 py-1.5 font-bold">OI</td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 font-bold">OI</td>
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {formatDiopter(order.graduacion.oi.esferico)}
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {formatDiopter(order.graduacion.oi.cilindrico)}
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         {order.graduacion.oi.eje}°
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
-                        {order.graduacion.oi.adicion
-                          ? `+${order.graduacion.oi.adicion.toFixed(2)}`
-                          : '-'}
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
+                        {order.graduacion.diOI || (order.graduacion.di / 2).toFixed(1)} mm
                       </td>
-                      <td className="border border-slate-300 px-2.5 py-1.5 text-right">
+                      <td className="border border-slate-300 px-2 py-1.5 text-right">
                         C:{order.grosorEstimado.oiCentroMm} / B:{order.grosorEstimado.oiBordeMm}mm
                       </td>
                     </tr>
@@ -220,11 +248,14 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
                 </table>
               </div>
 
-              <div className="md:col-span-5 border border-slate-300 rounded p-3 bg-slate-50 space-y-1.5">
+              <div className="md:col-span-5 border border-slate-300 rounded p-3 bg-slate-50 space-y-1">
                 <div className="flex justify-between font-mono">
                   <span className="text-slate-500">Centrado Pupilar:</span>
                   <span className="font-bold">
-                    DI: {order.graduacion.di} mm · AP: {order.graduacion.ap} mm
+                    DI:{order.graduacion.di} · AP:{order.graduacion.ap}
+                    {order.graduacion.alturaPeliculaMm
+                      ? ` · Pelíc:${order.graduacion.alturaPeliculaMm}`
+                      : ''}
                   </span>
                 </div>
                 <div className="flex justify-between font-mono">
@@ -234,14 +265,17 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between font-mono">
-                  <span className="text-slate-500">Cód. Armazón:</span>
-                  <span>{order.armazon.codigoBarras}</span>
+                  <span className="text-slate-500">Montaje:</span>
+                  <span>
+                    {order.armazon.tipoMontaje || 'Aro Completo'}
+                    {order.armazon.esClipOn ? ' · CLIP-ON' : ''}
+                  </span>
                 </div>
                 <div className="flex justify-between font-mono">
-                  <span className="text-slate-500">Medidas Box:</span>
+                  <span className="text-slate-500">Medidas + Largo:</span>
                   <span>
-                    A:{order.armazon.medidas.calibreA} · DBL:{order.armazon.medidas.puenteDBL} · B:
-                    {order.armazon.medidas.alturaB} · ED:{order.armazon.medidas.diagonalED}
+                    {order.armazon.medidas.calibreA}□{order.armazon.medidas.puenteDBL} · B:
+                    {order.armazon.medidas.alturaB} · L:{order.armazon.medidas.largoMm || 140}mm
                   </span>
                 </div>
               </div>
@@ -249,16 +283,26 @@ export const WorkOrderReceiptModal: React.FC<WorkOrderReceiptModalProps> = ({
 
             <div className="border-t border-slate-200 pt-3 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <span className="text-slate-500">Cristal / Producto a Biselar: </span>
+                <span className="text-slate-500">Cristal: </span>
                 <strong className="text-slate-900">
-                  {order.productoCristal.nombre} (Índice n={order.productoCristal.indice.toFixed(2)}{' '}
-                  · {order.productoCristal.material})
+                  {order.productoCristal.nombre} ({order.productoCristal.tipo}
+                  {order.productoCristal.disenoBifocal
+                    ? ` ${order.productoCristal.disenoBifocal}`
+                    : ''}
+                  {' · '}n={order.productoCristal.indice.toFixed(2)} ·{' '}
+                  {order.productoCristal.material})
                 </strong>
                 <div className="text-slate-600 mt-0.5">
                   Tratamientos:{' '}
                   {order.productoCristal.tratamientosSeleccionados.length > 0
                     ? order.productoCristal.tratamientosSeleccionados.join(' · ')
-                    : 'Sin tratamientos adicionales'}
+                    : 'Base'}
+                  {order.productoCristal.tratamientosEspeciales &&
+                  order.productoCristal.tratamientosEspeciales.length > 0
+                    ? ` | Especiales: ${order.productoCristal.tratamientosEspeciales
+                        .map((s) => s.nombre)
+                        .join(' · ')}`
+                    : ''}
                 </div>
               </div>
               <BarcodeSvg code={order.armazon.codigoBarras || 'ARM-PROPIO'} height={28} />

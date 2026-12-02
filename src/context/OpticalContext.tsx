@@ -8,6 +8,7 @@ import {
   INITIAL_INSURANCES,
   INITIAL_LENS_CATALOG,
   INITIAL_REPAIRS,
+  INITIAL_SELLERS,
   INITIAL_WORK_ORDERS,
 } from '../data/seedData';
 import {
@@ -42,6 +43,7 @@ import {
   LensCatalogItem,
   PaymentMethod,
   RepairOrder,
+  Seller,
   WorkOrder,
   WorkOrderStatus,
 } from '../types/optical';
@@ -68,6 +70,7 @@ function saveToLocal<T>(key: string, data: T[]): void {
 }
 
 interface OpticalContextValue {
+  sellers: Seller[];
   clients: Client[];
   frames: Frame[];
   lenses: LensCatalogItem[];
@@ -95,6 +98,8 @@ interface OpticalContextValue {
   seedFirestoreCatalog: () => Promise<{ ok: boolean; message: string }>;
   refreshFromFirestore: () => Promise<void>;
   resetLocalDemoData: () => Promise<void>;
+  addOrUpdateSeller: (seller: Seller) => Promise<void>;
+  deleteSeller: (id: string) => Promise<void>;
   addOrUpdateClient: (client: Client) => Promise<void>;
   addOrUpdateFrame: (frame: Frame) => Promise<void>;
   deleteFrame: (id: string) => Promise<void>;
@@ -114,6 +119,9 @@ interface OpticalContextValue {
 const OpticalContext = createContext<OpticalContextValue | undefined>(undefined);
 
 export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [sellers, setSellers] = useState<Seller[]>(() =>
+    loadFromLocal('sellers', INITIAL_SELLERS)
+  );
   const [clients, setClients] = useState<Client[]>(() => loadFromLocal('clients', INITIAL_CLIENTS));
   const [frames, setFrames] = useState<Frame[]>(() => loadFromLocal('frames', INITIAL_FRAMES));
   const [lenses, setLenses] = useState<LensCatalogItem[]>(() =>
@@ -152,6 +160,7 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   // Espejo secundario en navegador para caso sin servidor
+  useEffect(() => saveToLocal('sellers', sellers), [sellers]);
   useEffect(() => saveToLocal('clients', clients), [clients]);
   useEffect(() => saveToLocal('frames', frames), [frames]);
   useEffect(() => saveToLocal('lens_catalog', lenses), [lenses]);
@@ -172,6 +181,9 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       isSqliteRef.current = true;
       setIsSqliteConnected(true);
       setSqliteStatus(status);
+      if (Array.isArray(bootstrap.sellers) && bootstrap.sellers.length > 0) {
+        setSellers(bootstrap.sellers);
+      }
       setClients(bootstrap.clients);
       setFrames(bootstrap.frames);
       setLenses(bootstrap.lens_catalog);
@@ -303,6 +315,7 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!cols) {
         return { ok: false, message: 'El archivo JSON no tiene el formato de respaldo esperado.' };
       }
+      if (Array.isArray(cols.sellers)) setSellers(cols.sellers);
       if (Array.isArray(cols.clients)) setClients(cols.clients);
       if (Array.isArray(cols.frames)) setFrames(cols.frames);
       if (Array.isArray(cols.lens_catalog)) setLenses(cols.lens_catalog);
@@ -385,6 +398,7 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await refreshSqliteData();
       return;
     }
+    setSellers(INITIAL_SELLERS);
     setClients(INITIAL_CLIENTS);
     setFrames(INITIAL_FRAMES);
     setLenses(INITIAL_LENS_CATALOG);
@@ -426,6 +440,34 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return n > max ? n : max;
     }, 200);
     return `ACC-${String(maxNum + 1).padStart(6, '0')}`;
+  };
+
+  const addOrUpdateSeller = async (seller: Seller) => {
+    setSellers((prev) => {
+      const idx = prev.findIndex((s) => s.id === seller.id);
+      if (idx >= 0) {
+        const updated = [...prev];
+        updated[idx] = seller;
+        return updated;
+      }
+      return [...prev, seller];
+    });
+    if (isSqliteRef.current) {
+      await upsertInSqlite('sellers', seller).catch(console.warn);
+    }
+    if (isFirebaseConnected) {
+      await upsertDocumentInFirestore('sellers', seller).catch(console.warn);
+    }
+  };
+
+  const deleteSeller = async (id: string) => {
+    setSellers((prev) => prev.filter((s) => s.id !== id));
+    if (isSqliteRef.current) {
+      await deleteFromSqlite('sellers', id).catch(console.warn);
+    }
+    if (isFirebaseConnected) {
+      await deleteDocumentFromFirestore('sellers', id).catch(console.warn);
+    }
   };
 
   const addOrUpdateClient = async (client: Client) => {
@@ -690,6 +732,7 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
   return (
     <OpticalContext.Provider
       value={{
+        sellers,
         clients,
         frames,
         lenses,
@@ -716,6 +759,8 @@ export const OpticalProvider: React.FC<{ children: React.ReactNode }> = ({ child
         seedFirestoreCatalog,
         refreshFromFirestore,
         resetLocalDemoData,
+        addOrUpdateSeller,
+        deleteSeller,
         addOrUpdateClient,
         addOrUpdateFrame,
         deleteFrame,

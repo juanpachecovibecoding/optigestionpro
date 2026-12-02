@@ -1,5 +1,12 @@
 export type Sexo = 'M' | 'F' | 'X';
 
+export interface Seller {
+  id: string;
+  numero: string;
+  nombre: string;
+  activo: boolean;
+}
+
 export interface Client {
   id: string;
   nombre: string;
@@ -14,13 +21,23 @@ export interface Client {
   createdAt: string;
 }
 
-export type FrameMaterial = 'Acetato' | 'Metal' | 'Titanio' | 'TR90' | 'Inyectado' | 'Madera';
+export type FrameMaterial =
+  | 'Metal'
+  | 'Zilo'
+  | 'Acetato'
+  | 'Titanio'
+  | 'TR90'
+  | 'Inyectado'
+  | 'Madera';
+
+export type FrameMountType = 'Aro Completo' | 'Ranurado' | 'Montado al Aire';
 
 export interface FrameMeasurements {
   calibreA: number;
   puenteDBL: number;
   alturaB: number;
   diagonalED: number;
+  largoMm?: number;
 }
 
 export interface Frame {
@@ -29,42 +46,73 @@ export interface Frame {
   marca: string;
   modelo: string;
   material: FrameMaterial;
+  tipoMontaje?: FrameMountType;
+  esClipOn?: boolean;
   fotoBase64: string;
   medidas: FrameMeasurements;
   precio: number;
   stock: number;
 }
 
-export type LensType = 'Monofocal' | 'Bifocal' | 'Multifocal' | 'Ocupacional' | 'Lente de Contacto';
+export type LensType =
+  | 'Monofocal Lejos'
+  | 'Monofocal Cerca'
+  | 'Monofocal'
+  | 'Bifocal'
+  | 'Multifocal'
+  | 'Ocupacional'
+  | 'Lente de Contacto';
+
+export type BifocalDesign = 'Flat-Top' | 'Krip-Tok' | 'Invisible / Digital';
+
+export type LensCarvingType = 'Convencional' | 'Digital';
 
 export type LensMaterial =
+  | 'Orgánico'
   | 'Orgánico CR-39'
   | 'Policarbonato'
+  | 'Trivex'
+  | 'MR8'
   | 'Mineral'
   | 'Futurex'
   | 'Alto Índice'
   | 'Hidrogel Silicona';
 
-export type RefractiveIndex = 1.49 | 1.56 | 1.59 | 1.60 | 1.67 | 1.74;
+export type RefractiveIndex = 1.49 | 1.53 | 1.56 | 1.59 | 1.60 | 1.67 | 1.74;
 
 export type LensTreatment =
   | 'Antirreflex'
+  | 'Filtro Blue Cut'
   | 'Filtro Azul (Blue Cut)'
   | 'Fotocromático'
+  | 'Fotocromático c/ Antirreflex'
+  | 'Fotocromático Polarizado'
+  | 'Fotocromático Polarizado c/ Antirreflex'
   | 'Hidrofóbico'
   | 'Polarizado';
+
+export interface SpecialTreatmentOption {
+  id: string;
+  nombre: string;
+  categoria: 'Tratamiento Especial' | 'Filtro de Color';
+  precio: number;
+}
 
 export interface LensCatalogItem {
   id: string;
   codigoRubro?: string;
+  marcaComercial?: string;
   nombre: string;
   tipo: LensType;
+  disenoBifocal?: BifocalDesign;
+  tallado?: LensCarvingType;
   material: LensMaterial;
   indice: RefractiveIndex;
   rangoEsfericoMin: number;
   rangoEsfericoMax: number;
   rangoCilindricoMax: number;
   tratamientosCompatibles: LensTreatment[];
+  tratamientosIncluidos?: LensTreatment[];
   precioBase: number;
 }
 
@@ -90,9 +138,13 @@ export interface EyePrescription {
 }
 
 export type PaymentMethod =
-  | 'Efectivo'
-  | 'Contado'
   | 'Transferencia'
+  | 'Transferencia QR'
+  | 'Crédito'
+  | 'Débito'
+  | 'Efectivo'
+  | 'Cheque'
+  | 'Contado'
   | 'Tarjeta Débito'
   | 'Tarjeta Crédito'
   | 'QR / MercadoPago';
@@ -108,6 +160,8 @@ export interface EstimatedThickness {
   odCentroMm: number;
   oiBordeMm: number;
   oiCentroMm: number;
+  odProtrusionMm?: number;
+  oiProtrusionMm?: number;
 }
 
 export interface IronRubroItem {
@@ -136,8 +190,16 @@ export interface IronInvoiceLine {
   subtotal: number;
   ivaPorcentaje: number;
   importeFinal: number;
-  kind: 'armazon' | 'cristal' | 'tratamiento' | 'accesorio' | 'modulo' | 'otro';
+  kind: 'armazon' | 'cristal' | 'tratamiento' | 'accesorio' | 'modulo' | 'compostura' | 'otro';
   refId?: string;
+}
+
+export interface InvoiceMetadata {
+  numeroFactura: string;
+  fechaFactura: string;
+  entrego: string;
+  facturo: string;
+  numeroFicha: string;
 }
 
 export interface WorkOrder {
@@ -147,7 +209,15 @@ export interface WorkOrder {
   pagina?: number;
   puntoVenta?: string;
   tipoComprobante?: string;
+  vendedor?: {
+    sellerId: string;
+    numero: string;
+    nombre: string;
+  };
+  doctorNombre?: string;
+  factura?: InvoiceMetadata;
   obsGeneral?: string;
+  observacionesEspeciales?: string;
   renglones?: IronInvoiceLine[];
   fechaCreacion: string;
   cliente: {
@@ -162,26 +232,40 @@ export interface WorkOrder {
   graduacion: {
     od: EyePrescription;
     oi: EyePrescription;
+    lejos?: { od: EyePrescription; oi: EyePrescription };
+    intermedio?: { od: EyePrescription; oi: EyePrescription };
+    cerca?: { od: EyePrescription; oi: EyePrescription };
     di: number;
+    diOD?: number;
+    diOI?: number;
     ap: number;
+    alturaPeliculaMm?: number;
   };
   armazon: {
     frameId: string;
     marca: string;
     modelo?: string;
     material: FrameMaterial;
+    tipoMontaje?: FrameMountType;
+    esClipOn?: boolean;
     codigoBarras: string;
     medidas: FrameMeasurements;
     precio: number;
   };
   productoCristal: {
     lensId: string;
+    marcaComercial?: string;
     nombre: string;
     tipo: LensType;
+    disenoBifocal?: BifocalDesign;
+    tallado?: LensCarvingType;
     material: LensMaterial;
     indice: RefractiveIndex;
     tratamientosSeleccionados: LensTreatment[];
+    tratamientosEspeciales?: Array<{ id: string; nombre: string; precio: number }>;
     esLenteContacto: boolean;
+    esLaboratorio?: boolean;
+    motivoLaboratorio?: string;
     precio: number;
   };
   grosorEstimado: EstimatedThickness;
@@ -205,6 +289,7 @@ export interface WorkOrder {
   entrega: {
     fechaRetiro: string;
     horaRetiro: string;
+    avisar?: boolean;
     estado: WorkOrderStatus;
   };
 }
@@ -225,6 +310,12 @@ export interface RepairOrder {
   fecha: string;
   clienteNombre: string;
   telefono: string;
+  vendedor?: {
+    sellerId: string;
+    numero: string;
+    nombre: string;
+  };
+  numeroFactura?: string;
   tipo: RepairType;
   condicionIngreso: string;
   detalles: string;
@@ -264,7 +355,14 @@ export interface AccessoryItem {
   id: string;
   codigoRubro?: string;
   nombre: string;
-  categoria: 'Estuches' | 'Líquidos y Limpieza' | 'Cordones y Cadenas' | 'Paños Microfibra' | 'Anteojos de Sol' | 'Otros';
+  categoria:
+    | 'Estuches'
+    | 'Líquidos y Limpieza'
+    | 'Cordones y Cadenas'
+    | 'Paños Microfibra'
+    | 'Anteojos de Sol'
+    | 'Material de Cirugía'
+    | 'Otros';
   precio: number;
   stock: number;
   codigoBarras: string;
@@ -274,6 +372,7 @@ export interface AccessorySale {
   id: string;
   fecha: string;
   accessoryId: string;
+  codigoRubro?: string;
   nombre: string;
   categoria: string;
   cantidad: number;
@@ -281,6 +380,13 @@ export interface AccessorySale {
   total: number;
   formaPago: PaymentMethod;
   clienteNombre?: string;
+  obraSocialNombre?: string;
+  vendedor?: {
+    sellerId: string;
+    numero: string;
+    nombre: string;
+  };
+  factura?: InvoiceMetadata;
 }
 
 export interface FirebaseConfigInput {
